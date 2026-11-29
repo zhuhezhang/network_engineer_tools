@@ -1,7 +1,7 @@
 """
 @Time        : 2026/02/12
 @Author      : zhuhezhang
-@Description : 包含文本对比、IP地址计算、批量ping、网卡IP地址设置、tracert与端口测试功能的网络工程师运维工具集
+@Description : 包含IPv4地址计算、网卡IP地址设置、TCP/UDP端口测试、tracert与文本对比、批量ping功能的网络工程师运维工具集
 
 
 Linux安装pip和venv虚拟环境：sudo apt-get install python3-pip、sudo apt install python3.13-venv
@@ -75,7 +75,7 @@ TRANSLATIONS = {
         "menu_help": "帮助",
         "action_about": "关于",
         "about_title": "关于网络工程师工具",
-        "about_description": "包含文本对比、IP地址计算、批量ping、网卡IP地址设置、tracert与端口测试功能的网络工程师运维工具集",
+        "about_description": "包含IPv4地址计算、网卡IP地址设置、TCP/UDP端口测试、tracert与文本对比、批量ping功能的网络工程师运维工具集",
         "about_project": "项目地址",
         "nav_text_compare": "文本对比",
         "nav_ip_calculator": "IP地址计算",
@@ -106,7 +106,7 @@ TRANSLATIONS = {
         "menu_help": "Help",
         "action_about": "About",
         "about_title": "About Network Engineer Tools",
-        "about_description": "A network engineering operations toolkit featuring text comparison, IP address calculation, batch ping, network adapter IP configuration, traceroute, and TCP/UDP port testing.",
+        "about_description": "A network engineering operations toolkit featuring IPv4 address calculation, network adapter IP configuration, TCP/UDP port testing, traceroute, text comparison, and batch ping.",
         "about_project": "Project",
         "nav_text_compare": "Text Compare",
         "nav_ip_calculator": "IP Calculator",

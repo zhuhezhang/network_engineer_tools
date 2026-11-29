@@ -1,32 +1,17 @@
 # Network Engineer Tools
 
-A desktop toolkit built with Python and PySide6 for network engineers and everyday network troubleshooting. It brings text comparison, IPv4 subnet calculations, batch connectivity checks, network adapter IP configuration, traceroute, and TCP/UDP port testing into one application, with support for both Chinese and English interfaces.
+A desktop toolkit built with Python and PySide6 for network engineers and everyday network troubleshooting. It brings IPv4 subnet calculations, network adapter IP configuration, TCP/UDP port testing, traceroute, text comparison, and batch connectivity checks into one application, with support for both Chinese and English interfaces.
 
 - GitHub: https://github.com/zhuhezhang/network_engineer_tools
 - Gitee: https://gitee.com/zhuhezhang/network_engineer_tools
 
 ## Features
 
-### Text Comparison
-
-- Edit and compare two texts side by side to identify added, removed, and modified content.
-- Display line numbers and character-level difference highlighting for precise inspection.
-- Import text files using multiple character encodings.
-- Search, navigate between matches, and replace text with case-sensitive, whole-word, and regular-expression options.
-- Adjust text-area proportions, scale the interface font, and switch between Chinese and English.
-
 ### IP Address Calculator
 
 - Calculate network information from an IPv4 address and subnet mask/prefix.
 - Support subnet covering (aggregation) calculations and VLSM address planning.
 - Validate input and present calculation results in a structured view for address planning and troubleshooting.
-
-### Batch Ping
-
-- Probe multiple IP addresses or hostnames concurrently and continue checking at a configurable interval.
-- Display live success/failure status, packet-loss rate, and latency statistics.
-- Adjust the probe concurrency (default: 50; range: 1–500).
-- Highlight failed targets in light red and allow table columns to be resized as needed.
 
 ### Network Adapter IP Configuration
 
@@ -41,6 +26,21 @@ A desktop toolkit built with Python and PySide6 for network engineers and everyd
 - Port testing supports this host as a **client** or **server**, with **TCP** or **UDP**.
 - Client: probe the target port and report a clear result (reachable / unreachable); optionally send a custom payload and inspect the peer response.
 - Server: listen on a chosen local port; show a dialog if the port is already in use; TCP/UDP echo received data by default for two-way testing.
+
+### Text Comparison
+
+- Edit and compare two texts side by side to identify added, removed, and modified content.
+- Display line numbers and character-level difference highlighting for precise inspection.
+- Import text files using multiple character encodings.
+- Search, navigate between matches, and replace text with case-sensitive, whole-word, and regular-expression options.
+- Adjust text-area proportions, scale the interface font, and switch between Chinese and English.
+
+### Batch Ping
+
+- Probe multiple IP addresses or hostnames concurrently and continue checking at a configurable interval.
+- Display live success/failure status, packet-loss rate, and latency statistics.
+- Adjust the probe concurrency (default: 50; range: 1–500).
+- Highlight failed targets in light red and allow table columns to be resized as needed.
 
 ### Interface and Usability
 
