@@ -1,6 +1,6 @@
 # Network Engineer Tools
 
-A desktop toolkit built with Python and PySide6 for network engineers and everyday network troubleshooting. It brings text comparison, IPv4 subnet calculations, batch connectivity checks, and network adapter IP configuration into one application, with support for both Chinese and English interfaces.
+A desktop toolkit built with Python and PySide6 for network engineers and everyday network troubleshooting. It brings text comparison, IPv4 subnet calculations, batch connectivity checks, network adapter IP configuration, traceroute, and TCP/UDP port testing into one application, with support for both Chinese and English interfaces.
 
 - GitHub: https://github.com/zhuhezhang/network_engineer_tools
 - Gitee: https://gitee.com/zhuhezhang/network_engineer_tools
@@ -35,6 +35,13 @@ A desktop toolkit built with Python and PySide6 for network engineers and everyd
 - Save commonly used configuration profiles for switching between network environments.
 - Changing adapter settings on Windows may require administrator privileges. Verify all values before applying a profile.
 
+### Tracert & Port Test
+
+- Pure-Python traceroute via `icmplib` (no system `tracert`/`traceroute` dependency), with configurable max hops, probes per hop, and timeout.
+- Port testing supports this host as a **client** or **server**, with **TCP** or **UDP**.
+- Client: probe the target port and report a clear result (reachable / unreachable); optionally send a custom payload and inspect the peer response.
+- Server: listen on a chosen local port; show a dialog if the port is already in use; TCP/UDP echo received data by default for two-way testing.
+
 ### Interface and Usability
 
 - Switch between Simplified Chinese and English.
@@ -65,6 +72,7 @@ python main.py
 
 - In Batch Ping, enter multiple targets, configure the interval, timeout, and concurrency, then start the check.
 - Network adapter changes can interrupt the current connection. Record the existing configuration first and make sure the IP address, mask, gateway, and DNS values match the target network.
+- A port-test server occupies a local port and releases it when stopped. For client/server testing, start the server first, then the client.
 - To create a virtual environment on Linux, use `python3 -m venv .venv`; on Windows, use `python -m venv .venv`. Activate the environment before installing dependencies.
 
 ## Packaging

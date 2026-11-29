@@ -28,14 +28,25 @@ from PySide6.QtWidgets import (
     QComboBox,
     QInputDialog,
     QMessageBox,
+    QFrame,
+    QSizePolicy,
 )
+
+# 与 IP 地址计算页一致的分区边框
+SECTION_STYLE = """
+QFrame#sectionBox {
+    background-color: #f7f8fa;
+    border: 1px solid #c5cad3;
+    border-radius: 0px;
+}
+"""
 
 PAGE_TRANSLATIONS = {
     "zh": {
         "label_interface": "网卡名称",
         "label_saved_profile": "已保存配置模板",
         "profile_none": "请选择已保存配置模板",
-        "btn_save_profile": "保存当前配置模板",
+        "btn_save_profile": "保存当前配置",
         "btn_delete_profile": "删除当前配置模板",
         "profile_name_title": "保存配置模板",
         "profile_name_prompt": "请输入该套配置模板的名称",
@@ -51,7 +62,8 @@ PAGE_TRANSLATIONS = {
         "label_dns": "DNS 服务器",
         "btn_refresh": "刷新",
         "btn_apply": "应用配置",
-        "group_config": "修改配置",
+        "section_interface": "网卡与配置模板",
+        "section_config": "修改配置",
         "mode_dhcp": "自动获取 (DHCP)",
         "mode_static": "手动设置",
         "mode_none": "未配置",
@@ -68,6 +80,7 @@ PAGE_TRANSLATIONS = {
         "err_invalid_ip": "无效的 IP 地址：{value}",
         "err_invalid_mask": "无效的子网掩码：{value}",
         "err_invalid_gateway": "无效的网关地址：{value}",
+        "err_gateway_out_of_range": "网关不在 IP/掩码所属网段的可用主机范围内（不能是网络地址或广播地址）：{value}",
         "err_invalid_dns": "无效的 DNS 服务器：{value}",
         "err_dns_required": "手动设置 DNS 时请至少填写一个 DNS 服务器",
         "err_not_windows": "当前系统暂不支持写入网卡配置",
@@ -92,7 +105,7 @@ PAGE_TRANSLATIONS = {
         "label_interface": "Interface",
         "label_saved_profile": "Saved Configuration Template",
         "profile_none": "Select a saved configuration template",
-        "btn_save_profile": "Save Current Configuration Template",
+        "btn_save_profile": "Save Current Configuration",
         "btn_delete_profile": "Delete Current Configuration Template",
         "profile_name_title": "Save Current Configuration Template",
         "profile_name_prompt": "Enter a name for this configuration template",
@@ -108,7 +121,8 @@ PAGE_TRANSLATIONS = {
         "label_dns": "DNS Servers",
         "btn_refresh": "Refresh",
         "btn_apply": "Apply",
-        "group_config": "Modify Configuration",
+        "section_interface": "Interface & Configuration Template",
+        "section_config": "Modify Configuration",
         "mode_dhcp": "Automatic (DHCP)",
         "mode_static": "Manual",
         "mode_none": "Not configured",
@@ -125,6 +139,7 @@ PAGE_TRANSLATIONS = {
         "err_invalid_ip": "Invalid IP address: {value}",
         "err_invalid_mask": "Invalid subnet mask: {value}",
         "err_invalid_gateway": "Invalid gateway address: {value}",
+        "err_gateway_out_of_range": "Gateway is outside the usable host range of the IP/mask network (cannot be the network or broadcast address): {value}",
         "err_invalid_dns": "Invalid DNS server: {value}",
         "err_dns_required": "Enter at least one DNS server when using manual DNS",
         "err_not_windows": "Writing interface settings is not supported on this system",
@@ -273,6 +288,11 @@ class NetworkIpSetupPage(QWidget):
         name = self.saved_profile_combo.currentData()
         profile = self._profiles.get(name) if name else None
         if not profile:
+            # 回到「请选择已保存配置模板」时，恢复当前网卡实际配置
+            if self.interface_combo.currentData():
+                self._show_selected_interface()
+            else:
+                self._clear_view_fields()
             return
         self.config_ip_mode_combo.setCurrentIndex(
             0 if profile.get("ip_mode") == "dhcp" else 1
@@ -287,6 +307,15 @@ class NetworkIpSetupPage(QWidget):
         self._update_config_state()
 
     def _save_profile(self):
+        ip_mode = self.config_ip_mode_combo.currentData()
+        dns_mode = self.config_dns_mode_combo.currentData()
+        try:
+            ip, mask, gateway = self._validate_ip_config() if ip_mode == "static" else ("", "", "")
+            dns_servers = self._validate_dns_config() if dns_mode == "static" else []
+        except ConfigError as exc:
+            QMessageBox.warning(self, "", self._tr(exc.key).format(**exc.params))
+            return
+
         current_name = self.saved_profile_combo.currentData()
         name, accepted = QInputDialog.getText(
             self,
@@ -302,19 +331,13 @@ class NetworkIpSetupPage(QWidget):
             QMessageBox.warning(self, "", self._tr("profile_name_exists"))
             return
         profile = {
-            "ip_mode": self.config_ip_mode_combo.currentData(),
-            "ip": self.cfg_ip_edit.text().strip(),
-            "mask": self.cfg_mask_edit.text().strip(),
-            "gateway": self.cfg_gateway_edit.text().strip(),
-            "dns_mode": self.config_dns_mode_combo.currentData(),
-            "dns": self.cfg_dns_edit.text().strip(),
+            "ip_mode": ip_mode,
+            "ip": ip,
+            "mask": mask,
+            "gateway": gateway,
+            "dns_mode": dns_mode,
+            "dns": ",".join(dns_servers),
         }
-        if profile["ip_mode"] == "static" and not profile["ip"]:
-            QMessageBox.warning(self, "", self._tr("profile_empty_fields"))
-            return
-        if profile["dns_mode"] == "static" and not profile["dns"]:
-            QMessageBox.warning(self, "", self._tr("profile_empty_fields"))
-            return
         if current_name and current_name != name:
             self._profiles.pop(current_name, None)
         self._profiles[name] = profile
@@ -356,11 +379,54 @@ class NetworkIpSetupPage(QWidget):
 
     # ----- 界面 -----
 
+    @staticmethod
+    def _section_title() -> QLabel:
+        title = QLabel()
+        title.setObjectName("sectionTitle")
+        title.setStyleSheet(
+            "QLabel#sectionTitle {"
+            "font-size: 14px; font-weight: bold; color: #1f2937;"
+            "padding-bottom: 6px;"
+            "border-bottom: 1px solid #d0d5dd;"
+            "}"
+        )
+        title.setWordWrap(True)
+        return title
+
+    @staticmethod
+    def _make_section_box() -> tuple[QFrame, QVBoxLayout]:
+        """带边框分区，与 IP 地址计算页一致。"""
+        box = QFrame()
+        box.setObjectName("sectionBox")
+        box.setStyleSheet(SECTION_STYLE)
+        box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        outer = QVBoxLayout(box)
+        outer.setContentsMargins(10, 10, 10, 10)
+        outer.setSpacing(8)
+        return box, outer
+
     def _init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+
+        layout.addWidget(self._build_interface_section())
+        layout.addWidget(self._build_config_section())
+        layout.addStretch()
+
+        self._load_profiles()
+
+    def _build_interface_section(self) -> QFrame:
+        box, outer = self._make_section_box()
+        self.interface_section_title = self._section_title()
+        outer.addWidget(self.interface_section_title)
 
         form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+        form.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
         self.interface_combo = QComboBox()
         self.interface_combo.currentIndexChanged.connect(self._on_interface_changed)
         self.interface_label = QLabel()
@@ -370,6 +436,29 @@ class NetworkIpSetupPage(QWidget):
         self.saved_profile_combo = QComboBox()
         self.saved_profile_combo.currentIndexChanged.connect(self._on_profile_selected)
         form.addRow(self.saved_profile_label, self.saved_profile_combo)
+        outer.addLayout(form)
+
+        profile_actions = QHBoxLayout()
+        self.delete_profile_btn = QPushButton()
+        self.delete_profile_btn.clicked.connect(self._delete_profile)
+        profile_actions.addWidget(self.delete_profile_btn)
+        self.save_profile_btn = QPushButton()
+        self.save_profile_btn.clicked.connect(self._save_profile)
+        profile_actions.addWidget(self.save_profile_btn)
+        profile_actions.addStretch()
+        outer.addLayout(profile_actions)
+        return box
+
+    def _build_config_section(self) -> QFrame:
+        box, outer = self._make_section_box()
+        self.config_section_title = self._section_title()
+        outer.addWidget(self.config_section_title)
+
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+        form.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
         self.config_ip_mode_label = QLabel()
         self.config_ip_mode_combo = QComboBox()
@@ -398,15 +487,9 @@ class NetworkIpSetupPage(QWidget):
         self.cfg_dns_edit = QLineEdit()
         self.config_dns_label = QLabel()
         form.addRow(self.config_dns_label, self.cfg_dns_edit)
-        layout.addLayout(form)
+        outer.addLayout(form)
 
         actions = QHBoxLayout()
-        self.delete_profile_btn = QPushButton()
-        self.delete_profile_btn.clicked.connect(self._delete_profile)
-        actions.addWidget(self.delete_profile_btn)
-        self.save_profile_btn = QPushButton()
-        self.save_profile_btn.clicked.connect(self._save_profile)
-        actions.addWidget(self.save_profile_btn)
         self.refresh_btn = QPushButton()
         self.refresh_btn.clicked.connect(lambda: self._load_interfaces())
         actions.addWidget(self.refresh_btn)
@@ -414,18 +497,18 @@ class NetworkIpSetupPage(QWidget):
         self.apply_btn.clicked.connect(self._apply_config)
         actions.addWidget(self.apply_btn)
         actions.addStretch()
-        layout.addLayout(actions)
-
-        self._load_profiles()
+        outer.addLayout(actions)
 
         self.hint_label = QLabel()
         self.hint_label.setWordWrap(True)
         self.hint_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        layout.addWidget(self.hint_label)
-        layout.addStretch()
+        outer.addWidget(self.hint_label)
+        return box
 
     def retranslate_ui(self) -> None:
         tr = self._tr
+        self.interface_section_title.setText(tr("section_interface"))
+        self.config_section_title.setText(tr("section_config"))
         self.interface_label.setText(tr("label_interface"))
         self.saved_profile_label.setText(tr("label_saved_profile"))
         if self.saved_profile_combo.count():
@@ -978,18 +1061,26 @@ class NetworkIpSetupPage(QWidget):
         mask = (mask or "").strip()
         gateway = (gateway or "").strip()
         try:
-            IPv4Address(ip)
+            ip_addr = IPv4Address(ip)
         except ValueError as exc:
             raise ConfigError("err_invalid_ip", value=ip or "-") from exc
         try:
             mask = str(IPv4Network(f"0.0.0.0/{mask}").netmask)
+            network = IPv4Network(f"{ip_addr}/{mask}", strict=False)
         except ValueError as exc:
             raise ConfigError("err_invalid_mask", value=mask or "-") from exc
         if gateway:
             try:
-                IPv4Address(gateway)
+                gateway_addr = IPv4Address(gateway)
             except ValueError as exc:
                 raise ConfigError("err_invalid_gateway", value=gateway) from exc
+            # /31、/32 无传统网络/广播地址；其余掩码要求落在可用主机范围内
+            if network.prefixlen >= 31:
+                in_range = gateway_addr in network
+            else:
+                in_range = gateway_addr in network.hosts()
+            if not in_range:
+                raise ConfigError("err_gateway_out_of_range", value=gateway)
         return ip, mask, gateway
 
     @staticmethod

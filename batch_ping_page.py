@@ -68,6 +68,7 @@ PAGE_TRANSLATIONS = {
         "start": "开始",
         "stop": "停止",
         "reset": "重置计数",
+        "reset_defaults": "恢复默认",
         "col_host": "主机",
         "col_ip": "IP",
         "col_status": "状态",
@@ -107,6 +108,7 @@ PAGE_TRANSLATIONS = {
         "start": "Start",
         "stop": "Stop",
         "reset": "Reset Counters",
+        "reset_defaults": "Reset Defaults",
         "col_host": "Host",
         "col_ip": "IP",
         "col_status": "Status",
@@ -420,6 +422,8 @@ class BatchPingPage(QWidget):
         self.stop_btn.setEnabled(False)
         self.reset_btn = QPushButton()
         self.reset_btn.clicked.connect(self._on_reset)
+        self.reset_defaults_btn = QPushButton()
+        self.reset_defaults_btn.clicked.connect(self._on_reset_defaults)
 
         controls.addWidget(self.concurrent_label)
         controls.addWidget(self.concurrent_spin)
@@ -430,6 +434,7 @@ class BatchPingPage(QWidget):
         controls.addWidget(self.start_btn)
         controls.addWidget(self.stop_btn)
         controls.addWidget(self.reset_btn)
+        controls.addWidget(self.reset_defaults_btn)
         controls.addStretch()
         layout.addLayout(controls)
 
@@ -461,6 +466,7 @@ class BatchPingPage(QWidget):
         self.start_btn.setText(self._tr("start"))
         self.stop_btn.setText(self._tr("stop"))
         self.reset_btn.setText(self._tr("reset"))
+        self.reset_defaults_btn.setText(self._tr("reset_defaults"))
         for col, key in enumerate(COLUMNS):
             item = self.table.horizontalHeaderItem(col)
             if item is None:
@@ -472,6 +478,7 @@ class BatchPingPage(QWidget):
     def _set_running_ui(self, running: bool) -> None:
         self.start_btn.setEnabled(not running)
         self.stop_btn.setEnabled(running)
+        self.reset_defaults_btn.setEnabled(not running)
         self.host_input.setReadOnly(running)
         self.concurrent_spin.setEnabled(not running)
         self.interval_spin.setEnabled(not running)
@@ -556,6 +563,13 @@ class BatchPingPage(QWidget):
         for stats in self._stats.values():
             stats.reset_counters()
         self._refresh_table()
+
+    def _on_reset_defaults(self) -> None:
+        if self._running:
+            return
+        self.concurrent_spin.setValue(50)
+        self.interval_spin.setValue(1)
+        self.timeout_spin.setValue(2.0)
 
     def _start_round(self) -> None:
         if self._stopping or not self._running:

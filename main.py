@@ -1,7 +1,7 @@
 """
 @Time        : 2026/02/12
 @Author      : zhuhezhang
-@Description : 包含文本对比、IP地址计算、批量ping、网卡IP地址设置功能的网络工程师运维工具集
+@Description : 包含文本对比、IP地址计算、批量ping、网卡IP地址设置、tracert与端口测试功能的网络工程师运维工具集
 
 
 Linux安装pip和venv虚拟环境：sudo apt-get install python3-pip、sudo apt install python3.13-venv
@@ -38,14 +38,17 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QComboBox,
     QAbstractButton,
+    QAbstractSpinBox,
     QDialog,
     QLabel,
     QDialogButtonBox,
+    QStyleFactory,
 )
 from text_compare_page import TextComparePage
 from ip_calculator_page import IpCalculatorPage
 from batch_ping_page import BatchPingPage
 from network_ip_setup_page import NetworkIpSetupPage
+from tracert_port_test_page import TracertPortTestPage
 
 # --- 语言配置字典 ---
 TRANSLATIONS = {
@@ -72,12 +75,13 @@ TRANSLATIONS = {
         "menu_help": "帮助",
         "action_about": "关于",
         "about_title": "关于网络工程师工具",
-        "about_description": "包含文本对比、IP地址计算、批量ping、网卡IP地址设置功能的网络工程师运维工具集",
+        "about_description": "包含文本对比、IP地址计算、批量ping、网卡IP地址设置、tracert与端口测试功能的网络工程师运维工具集",
         "about_project": "项目地址",
         "nav_text_compare": "文本对比",
         "nav_ip_calculator": "IP地址计算",
         "nav_batch_ping": "批量ping",
         "nav_network_ip_set": "网卡IP地址配置",
+        "nav_tracert_port": "tracert与端口测试",
     },
     "en": {
         "win_title": "Network Engineer Tools",
@@ -102,12 +106,13 @@ TRANSLATIONS = {
         "menu_help": "Help",
         "action_about": "About",
         "about_title": "About Network Engineer Tools",
-        "about_description": "A network engineering operations toolkit featuring text comparison, IP address calculation, batch ping, and network adapter IP configuration.",
+        "about_description": "A network engineering operations toolkit featuring text comparison, IP address calculation, batch ping, network adapter IP configuration, traceroute, and TCP/UDP port testing.",
         "about_project": "Project",
         "nav_text_compare": "Text Compare",
         "nav_ip_calculator": "IP Calculator",
         "nav_batch_ping": "Batch Ping",
         "nav_network_ip_set": "NIC IP Configuration",
+        "nav_tracert_port": "Tracert & Port Test",
     },
 }
 
@@ -220,6 +225,8 @@ class NetworkEngineerTools(QMainWindow):
         self.current_lang = saved_language if saved_language in TRANSLATIONS else "zh"
         self.sidebar_width = self._validated_sidebar_width(self._settings.get("sidebar_width"))
         self.global_zoom = 1.0
+        # macOS 原生 QComboBox 忽略高度约束，缩放时需切换到 Fusion（须保持引用防回收）
+        self._fusion_style = QStyleFactory.create("Fusion")
         self._install_global_zoom_filter()
         self.resize(1300, 800)
         self._init_ui()
@@ -237,6 +244,7 @@ class NetworkEngineerTools(QMainWindow):
         self.ip_page = IpCalculatorPage(self)
         self.ping_page = BatchPingPage(self)
         self.network_page = NetworkIpSetupPage(self)
+        self.tracert_port_page = TracertPortTestPage(self)
 
         menubar = self.menuBar()
 
@@ -326,10 +334,11 @@ class NetworkEngineerTools(QMainWindow):
 
         self.nav_buttons = {}
         self.nav_button_order = [
-            "nav_text_compare",
             "nav_ip_calculator",
-            "nav_batch_ping",
             "nav_network_ip_set",
+            "nav_tracert_port",
+            "nav_text_compare",
+            "nav_batch_ping",
         ]
         for item in self.nav_button_order:
             btn = QPushButton("")
@@ -346,10 +355,11 @@ class NetworkEngineerTools(QMainWindow):
         self.stacked_widget = QStackedWidget()
         self.content_layout.addWidget(self.stacked_widget)
 
-        self.stacked_widget.addWidget(self.compare_page)
         self.stacked_widget.addWidget(self.ip_page)
-        self.stacked_widget.addWidget(self.ping_page)
         self.stacked_widget.addWidget(self.network_page)
+        self.stacked_widget.addWidget(self.tracert_port_page)
+        self.stacked_widget.addWidget(self.compare_page)
+        self.stacked_widget.addWidget(self.ping_page)
 
         self.nav_splitter = QSplitter(Qt.Horizontal)
         self.nav_splitter.setChildrenCollapsible(False)
@@ -360,7 +370,7 @@ class NetworkEngineerTools(QMainWindow):
         self.nav_splitter.splitterMoved.connect(self._on_sidebar_width_changed)
 
         main_layout.addWidget(self.nav_splitter)
-        self.nav_buttons["nav_text_compare"].setChecked(True)
+        self.nav_buttons["nav_ip_calculator"].setChecked(True)
         self.stacked_widget.setCurrentIndex(0)
         self._update_nav_menus()
         self._retranslate_ui()
@@ -451,7 +461,11 @@ class NetworkEngineerTools(QMainWindow):
                 font.setPointSizeF(new_size)
                 widget.setFont(font)
 
-            is_layout_container = isinstance(widget, (QWidget, QMainWindow)) and not isinstance(widget, (QLineEdit, QComboBox, QAbstractButton))
+            # 单行输入类控件需要显式缩放高度；布局容器只改字体即可
+            height_scale_types = (QLineEdit, QComboBox, QAbstractButton, QAbstractSpinBox)
+            is_layout_container = isinstance(widget, (QWidget, QMainWindow)) and not isinstance(
+                widget, height_scale_types
+            )
             if is_layout_container:
                 if hasattr(widget, "update_line_number_width"):
                     widget.update_line_number_width()
@@ -466,7 +480,15 @@ class NetworkEngineerTools(QMainWindow):
                     widget._network_zoom_base_hint_height = base_hint_h
                 base_hint_h = getattr(widget, "_network_zoom_base_hint_height", base_hint_h)
                 scaled_hint_h = max(16, int(base_hint_h * target_scale))
-                widget.setMinimumHeight(scaled_hint_h)
+                # SpinBox/ComboBox 垂直策略多为 Fixed，需固定高度；
+                # macOS 原生 QComboBox 即使 fixedHeight 也只放大外框、不拉高绘制，
+                # 缩放时切换 Fusion 才能让可视高度跟随比例。
+                if isinstance(widget, QComboBox):
+                    self._apply_combo_zoom_height(widget, scaled_hint_h, target_scale)
+                elif isinstance(widget, QAbstractSpinBox):
+                    widget.setFixedHeight(scaled_hint_h)
+                else:
+                    widget.setMinimumHeight(scaled_hint_h)
 
             if hasattr(widget, "update_line_number_width"):
                 widget.update_line_number_width()
@@ -476,12 +498,33 @@ class NetworkEngineerTools(QMainWindow):
 
         self.global_zoom = target_scale
 
+    def _apply_combo_zoom_height(self, combo: QComboBox, scaled_hint_h: int, target_scale: float):
+        """按缩放比例拉高下拉框。macOS 原生样式会忽略高度，需临时切到 Fusion。"""
+        use_fusion = platform == "darwin" and abs(target_scale - 1.0) > 0.01
+        using_fusion = getattr(combo, "_network_zoom_using_fusion", False)
+
+        if use_fusion and self._fusion_style is not None:
+            if not using_fusion:
+                combo.setStyle(self._fusion_style)
+                combo._network_zoom_using_fusion = True
+            combo.setFixedHeight(scaled_hint_h)
+            return
+
+        if using_fusion:
+            combo.setStyle(None)
+            combo._network_zoom_using_fusion = False
+        combo.setMinimumHeight(0)
+        combo.setMaximumHeight(16777215)
+        if abs(target_scale - 1.0) > 0.01:
+            combo.setFixedHeight(scaled_hint_h)
+
     def _on_nav_button_clicked(self, nav_key: str):
         index_map = {
-            "nav_text_compare": 0,
-            "nav_ip_calculator": 1,
-            "nav_batch_ping": 2,
-            "nav_network_ip_set": 3,
+            "nav_ip_calculator": 0,
+            "nav_network_ip_set": 1,
+            "nav_tracert_port": 2,
+            "nav_text_compare": 3,
+            "nav_batch_ping": 4,
         }
         self.stacked_widget.setCurrentIndex(index_map.get(nav_key, 0))
         self._update_nav_menus()
@@ -489,7 +532,7 @@ class NetworkEngineerTools(QMainWindow):
             btn.setChecked(key == nav_key)
 
     def _update_nav_menus(self):
-        is_compare_page = self.stacked_widget.currentIndex() == 0
+        is_compare_page = self.stacked_widget.currentIndex() == 3
         for menu in (self.menu_file, self.menu_edit, self.menu_compare):
             menu.menuAction().setVisible(is_compare_page)
             menu.setEnabled(is_compare_page)
@@ -541,6 +584,8 @@ class NetworkEngineerTools(QMainWindow):
             self.ping_page.retranslate_ui()
         if hasattr(self.network_page, "retranslate_ui"):
             self.network_page.retranslate_ui()
+        if hasattr(self.tracert_port_page, "retranslate_ui"):
+            self.tracert_port_page.retranslate_ui()
 
     def _center(self):
         screen = self.screen().availableGeometry()

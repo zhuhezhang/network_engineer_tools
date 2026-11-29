@@ -1,0 +1,1023 @@
+"""Tracert 与端口测试页：纯 Python 路由追踪 + TCP/UDP 客户端/服务端测试"""
+from __future__ import annotations
+
+import errno
+import socket
+import time
+from datetime import datetime
+from sys import platform
+from typing import Optional
+
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtGui import QFont, QTextCursor
+from PySide6.QtWidgets import (
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QDoubleSpinBox,
+    QTextEdit,
+    QSplitter,
+    QComboBox,
+    QFormLayout,
+    QMessageBox,
+    QSizePolicy,
+    QFrame,
+)
+
+SECTION_STYLE = """
+QFrame#sectionBox {
+    background-color: #f7f8fa;
+    border: 1px solid #c5cad3;
+    border-radius: 0px;
+}
+"""
+
+try:
+    from icmplib import (
+        ICMPv4Socket,
+        ICMPv6Socket,
+        ICMPRequest,
+        resolve,
+        is_hostname,
+        is_ipv6_address,
+    )
+    from icmplib.utils import unique_identifier
+    from icmplib.exceptions import (
+        TimeExceeded,
+        ICMPLibError,
+        NameLookupError,
+        SocketPermissionError,
+    )
+
+    _ICMPLIB_AVAILABLE = True
+except ImportError:  # pragma: no cover
+    ICMPv4Socket = None
+    ICMPv6Socket = None
+    ICMPRequest = None
+    resolve = None
+    is_hostname = None
+    is_ipv6_address = None
+    unique_identifier = None
+    TimeExceeded = Exception
+    ICMPLibError = Exception
+    NameLookupError = Exception
+    SocketPermissionError = Exception
+    _ICMPLIB_AVAILABLE = False
+
+
+PAGE_TRANSLATIONS = {
+    "zh": {
+        "section_tracert": "tracert",
+        "section_port": "端口测试",
+        "target": "目标主机",
+        "target_placeholder": "IP 或域名，例如 8.8.8.8",
+        "max_hops": "最大跳数",
+        "probes": "每跳探测数",
+        "timeout": "超时(秒)",
+        "start": "开始",
+        "stop": "停止",
+        "clear": "清空日志",
+        "reset_defaults": "恢复默认",
+        "mode": "角色",
+        "mode_client": "客户端",
+        "mode_server": "服务端",
+        "protocol": "协议",
+        "host": "目标主机",
+        "host_client_placeholder": "目标 IP 或域名",
+        "port": "端口",
+        "payload": "发送内容",
+        "payload_placeholder": "可选；留空则仅探测连通性（TCP）或发送探测包（UDP）",
+        "listen_hint": "本机作为服务端监听指定端口；停止后释放端口。端口已被占用时会弹窗提示。",
+        "empty_target": "请输入目标主机",
+        "empty_host": "请输入目标主机地址",
+        "invalid_port": "端口需在 1–65535 之间",
+        "tracert_running": "正在执行路由追踪…",
+        "tracert_to": "追踪路由到 {target} [{ip}]，最大跳数 {hops}",
+        "tracert_done": "追踪结束",
+        "tracert_stopped": "已停止追踪",
+        "tracert_failed": "追踪失败：{err}",
+        "tracert_resolve_fail": "域名解析失败",
+        "missing_icmplib": "未安装 icmplib，请执行：pip install icmplib",
+        "permission_error": "无 ICMP 权限。macOS/Linux 请确认系统允许非特权 ICMP；"
+        "Linux 可检查 net.ipv4.ping_group_range。",
+        "tcp_connecting": "正在连接 {host}:{port} …",
+        "tcp_connected": "TCP 已连接，耗时 {ms:.1f} ms",
+        "tcp_sent": "已发送 {n} 字节",
+        "tcp_recv": "收到 {n} 字节：{data}",
+        "tcp_no_data": "已连接，对端未在超时内返回数据",
+        "tcp_closed": "对端关闭连接",
+        "tcp_listen": "TCP 服务端监听 {host}:{port}",
+        "tcp_accepted": "接受来自 {peer} 的连接",
+        "tcp_client_closed": "客户端 {peer} 已断开",
+        "udp_sending": "正在向 {host}:{port} 发送 UDP …",
+        "udp_sent": "已发送 {n} 字节",
+        "udp_recv": "收到来自 {peer} 的 {n} 字节：{data}",
+        "udp_no_reply": "已发送，超时内未收到回复（UDP 无响应不一定表示端口关闭）",
+        "udp_listen": "UDP 服务端绑定 {host}:{port}",
+        "bind_error": "绑定失败：{err}",
+        "port_in_use": "端口已被占用：{host}:{port}\n请更换端口，或先停止占用该端口的程序",
+        "connect_error": "连接失败：{err}",
+        "send_error": "发送失败：{err}",
+        "result_reach": "测试结果：通",
+        "result_unreachable": "测试结果：不通",
+        "result_udp_no_reply": "测试结果：不通（超时无响应）",
+        "server_stopped": "服务端已停止",
+        "test_stopped": "已停止",
+        "echo_note": "服务端默认回显收到的数据",
+    },
+    "en": {
+        "section_tracert": "tracert",
+        "section_port": "Port Test",
+        "target": "Target",
+        "target_placeholder": "IP or hostname, e.g. 8.8.8.8",
+        "max_hops": "Max hops",
+        "probes": "Probes/hop",
+        "timeout": "Timeout(s)",
+        "start": "Start",
+        "stop": "Stop",
+        "clear": "Clear Log",
+        "reset_defaults": "Reset Defaults",
+        "mode": "Role",
+        "mode_client": "Client",
+        "mode_server": "Server",
+        "protocol": "Protocol",
+        "host": "Target Host",
+        "host_client_placeholder": "Target IP or hostname",
+        "port": "Port",
+        "payload": "Payload",
+        "payload_placeholder": "Optional; empty = TCP reachability check or UDP probe packet",
+        "listen_hint": "This host listens as the server on the chosen port; stopping releases it. A dialog appears if the port is already in use.",
+        "empty_target": "Please enter a target host",
+        "empty_host": "Please enter a target host address",
+        "invalid_port": "Port must be between 1 and 65535",
+        "tracert_running": "Running traceroute…",
+        "tracert_to": "Tracing route to {target} [{ip}], max hops {hops}",
+        "tracert_done": "Traceroute finished",
+        "tracert_stopped": "Traceroute stopped",
+        "tracert_failed": "Traceroute failed: {err}",
+        "tracert_resolve_fail": "Name resolution failed",
+        "missing_icmplib": "icmplib is not installed. Run: pip install icmplib",
+        "permission_error": "No ICMP permission. On macOS/Linux ensure unprivileged ICMP is allowed; "
+        "on Linux check net.ipv4.ping_group_range.",
+        "tcp_connecting": "Connecting to {host}:{port} …",
+        "tcp_connected": "TCP connected in {ms:.1f} ms",
+        "tcp_sent": "Sent {n} bytes",
+        "tcp_recv": "Received {n} bytes: {data}",
+        "tcp_no_data": "Connected; no data from peer within timeout",
+        "tcp_closed": "Peer closed the connection",
+        "tcp_listen": "TCP server listening on {host}:{port}",
+        "tcp_accepted": "Accepted connection from {peer}",
+        "tcp_client_closed": "Client {peer} disconnected",
+        "udp_sending": "Sending UDP to {host}:{port} …",
+        "udp_sent": "Sent {n} bytes",
+        "udp_recv": "Received {n} bytes from {peer}: {data}",
+        "udp_no_reply": "Sent; no reply within timeout (no UDP reply does not always mean closed)",
+        "udp_listen": "UDP server bound to {host}:{port}",
+        "bind_error": "Bind failed: {err}",
+        "port_in_use": "Port already in use: {host}:{port}\nChoose another port, or stop the process using it",
+        "connect_error": "Connect failed: {err}",
+        "send_error": "Send failed: {err}",
+        "result_reach": "Result: Reachable",
+        "result_unreachable": "Result: Unreachable",
+        "result_udp_no_reply": "Result: Unreachable (no reply)",
+        "server_stopped": "Server stopped",
+        "test_stopped": "Stopped",
+        "echo_note": "Server echoes received data by default",
+    },
+}
+
+
+def _now() -> str:
+    return datetime.now().strftime("%H:%M:%S")
+
+
+def _preview_bytes(data: bytes, limit: int = 200) -> str:
+    try:
+        text = data.decode("utf-8", errors="replace")
+    except Exception:
+        text = repr(data)
+    text = text.replace("\r", "\\r").replace("\n", "\\n")
+    if len(text) > limit:
+        return text[:limit] + "…"
+    return text
+
+
+def _is_addr_in_use(exc: OSError) -> bool:
+    if exc.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", 10048)):
+        return True
+    if getattr(exc, "winerror", None) == 10048:
+        return True
+    msg = str(exc).lower()
+    return (
+        "address already in use" in msg
+        or "only one usage of each socket address" in msg
+        or "通常每个套接字地址" in str(exc)
+        or "地址已在使用" in str(exc)
+    )
+
+
+def _format_hop_line(ttl: int, address: Optional[str], rtts: list) -> str:
+    """格式化为类似系统 traceroute 的一行。"""
+    if not address and not any(r is not None for r in rtts):
+        stars = "  ".join("*" for _ in (rtts or [None, None, None]))
+        return f"{ttl:2d}  {stars}"
+
+    addr = address or "*"
+    parts = []
+    for rtt in rtts:
+        if rtt is None:
+            parts.append("*")
+        else:
+            parts.append(f"{rtt:.1f} ms")
+    if not parts:
+        parts = ["*"]
+    return f"{ttl:2d}  {addr:<15}  " + "  ".join(parts)
+
+
+class TracertWorker(QThread):
+    """基于 icmplib 的纯 Python ICMP 路由追踪（不依赖系统 tracert/traceroute）。"""
+
+    lineReceived = Signal(object)
+    finishedOk = Signal()
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        target: str,
+        max_hops: int,
+        timeout_sec: float,
+        probes: int = 3,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.target = target
+        self.max_hops = max_hops
+        self.timeout_sec = timeout_sec
+        self.probes = max(1, min(5, int(probes)))
+        self._sock = None
+
+    def requestInterruption(self) -> None:
+        super().requestInterruption()
+        sock = self._sock
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
+
+    def run(self) -> None:
+        if not _ICMPLIB_AVAILABLE:
+            self.failed.emit("missing_icmplib")
+            return
+        try:
+            address = self.target
+            if is_hostname(address):
+                address = resolve(address)[0]
+            self.lineReceived.emit(
+                (
+                    "tracert_to",
+                    {
+                        "target": self.target,
+                        "ip": address,
+                        "hops": self.max_hops,
+                    },
+                )
+            )
+            self._trace(address)
+            if not self.isInterruptionRequested():
+                self.finishedOk.emit()
+        except NameLookupError:
+            if not self.isInterruptionRequested():
+                self.failed.emit("resolve_fail")
+        except SocketPermissionError:
+            if not self.isInterruptionRequested():
+                self.failed.emit("permission_error")
+        except Exception as exc:  # pragma: no cover
+            if not self.isInterruptionRequested():
+                self.failed.emit(str(exc))
+        finally:
+            self._sock = None
+
+    def _trace(self, address: str) -> None:
+        socket_cls = ICMPv6Socket if is_ipv6_address(address) else ICMPv4Socket
+        # Unix 可用非特权 SOCK_DGRAM ICMP；Windows 上 icmplib 会强制特权模式
+        sock = socket_cls(None, privileged=False)
+        self._sock = sock
+        request_id = unique_identifier()
+        host_reached = False
+        ttl = 1
+
+        try:
+            while not host_reached and ttl <= self.max_hops:
+                if self.isInterruptionRequested():
+                    return
+
+                reply = None
+                rtts = []
+                for sequence in range(self.probes):
+                    if self.isInterruptionRequested():
+                        return
+                    request = ICMPRequest(
+                        destination=address,
+                        id=request_id,
+                        sequence=sequence,
+                        ttl=ttl,
+                    )
+                    try:
+                        sock.send(request)
+                        reply = sock.receive(request, self.timeout_sec)
+                        rtt = (reply.time - request.time) * 1000.0
+                        rtts.append(rtt)
+                        # Echo Reply → 到达目的地；Time Exceeded 在 except 中处理
+                        reply.raise_for_status()
+                        host_reached = True
+                    except TimeExceeded:
+                        # 中间网关响应，RTT 已记录
+                        time.sleep(0.05)
+                    except ICMPLibError:
+                        rtts.append(None)
+
+                hop_addr = reply.source if reply is not None else None
+                self.lineReceived.emit(_format_hop_line(ttl, hop_addr, rtts))
+                ttl += 1
+        finally:
+            try:
+                sock.close()
+            except Exception:
+                pass
+            self._sock = None
+
+
+class PortTestWorker(QThread):
+    """TCP/UDP 客户端或服务端测试。"""
+
+    logLine = Signal(object)
+    finishedOk = Signal()
+    failed = Signal(object)
+
+    def __init__(
+        self,
+        *,
+        role: str,
+        protocol: str,
+        host: str,
+        port: int,
+        timeout: float,
+        payload: bytes,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.role = role  # client | server
+        self.protocol = protocol  # tcp | udp
+        self.host = host
+        self.port = port
+        self.timeout = timeout
+        self.payload = payload
+        self._sock: Optional[socket.socket] = None
+        self._stop = False
+
+    def requestInterruption(self) -> None:
+        self._stop = True
+        super().requestInterruption()
+        sock = self._sock
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+    def run(self) -> None:
+        try:
+            if self.role == "client":
+                if self.protocol == "tcp":
+                    self._run_tcp_client()
+                else:
+                    self._run_udp_client()
+            else:
+                if self.protocol == "tcp":
+                    self._run_tcp_server()
+                else:
+                    self._run_udp_server()
+            if not self._stop and not self.isInterruptionRequested():
+                self.finishedOk.emit()
+        except Exception as exc:  # pragma: no cover
+            if not self._stop and not self.isInterruptionRequested():
+                self.failed.emit(str(exc))
+        finally:
+            sock = self._sock
+            self._sock = None
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+    def _run_tcp_client(self) -> None:
+        self.logLine.emit(("tcp_connecting", {"host": self.host, "port": self.port}))
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._sock = sock
+        sock.settimeout(self.timeout)
+        started = time.perf_counter()
+        try:
+            sock.connect((self.host, self.port))
+        except OSError as exc:
+            self.logLine.emit(("connect_error", {"err": str(exc)}))
+            self.logLine.emit("result_unreachable")
+            return
+
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        self.logLine.emit(("tcp_connected", {"ms": elapsed_ms}))
+        self.logLine.emit("result_reach")
+
+        if not self.payload:
+            return
+
+        try:
+            sock.sendall(self.payload)
+            self.logLine.emit(("tcp_sent", {"n": len(self.payload)}))
+        except OSError as exc:
+            self.logLine.emit(("send_error", {"err": str(exc)}))
+            return
+
+        sock.settimeout(self.timeout)
+        try:
+            data = sock.recv(65535)
+        except socket.timeout:
+            self.logLine.emit("tcp_no_data")
+            return
+        except OSError as exc:
+            if self._stop:
+                return
+            self.logLine.emit(str(exc))
+            return
+
+        if not data:
+            self.logLine.emit("tcp_closed")
+        else:
+            self.logLine.emit(
+                ("tcp_recv", {"n": len(data), "data": _preview_bytes(data)})
+            )
+
+    def _run_udp_client(self) -> None:
+        self.logLine.emit(("udp_sending", {"host": self.host, "port": self.port}))
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._sock = sock
+        sock.settimeout(self.timeout)
+        # 空负载时发送短探测串，便于对端/回显服务识别
+        payload = self.payload if self.payload else b"port-probe"
+        try:
+            sock.sendto(payload, (self.host, self.port))
+            self.logLine.emit(("udp_sent", {"n": len(payload)}))
+        except OSError as exc:
+            self.logLine.emit(("send_error", {"err": str(exc)}))
+            self.logLine.emit("result_unreachable")
+            return
+
+        try:
+            data, peer = sock.recvfrom(65535)
+            self.logLine.emit(
+                (
+                    "udp_recv",
+                    {
+                        "peer": f"{peer[0]}:{peer[1]}",
+                        "n": len(data),
+                        "data": _preview_bytes(data),
+                    },
+                )
+            )
+            self.logLine.emit("result_reach")
+        except socket.timeout:
+            self.logLine.emit("udp_no_reply")
+            self.logLine.emit("result_udp_no_reply")
+        except OSError as exc:
+            if not self._stop:
+                self.logLine.emit(str(exc))
+                self.logLine.emit("result_unreachable")
+
+    def _run_tcp_server(self) -> None:
+        # 本机服务端：固定监听所有本地地址
+        bind_host = "0.0.0.0"
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._sock = sock
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((bind_host, self.port))
+            sock.listen(5)
+        except OSError as exc:
+            if _is_addr_in_use(exc):
+                self.failed.emit(("port_in_use", {"host": bind_host, "port": self.port}))
+            else:
+                self.failed.emit(("bind_error", {"err": str(exc)}))
+            return
+
+        self.logLine.emit(("tcp_listen", {"host": bind_host, "port": self.port}))
+        sock.settimeout(0.5)
+        while not self._stop and not self.isInterruptionRequested():
+            try:
+                client, addr = sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            peer = f"{addr[0]}:{addr[1]}"
+            self.logLine.emit(("tcp_accepted", {"peer": peer}))
+            self._handle_tcp_client(client, peer)
+
+    def _handle_tcp_client(self, client: socket.socket, peer: str) -> None:
+        client.settimeout(0.5)
+        try:
+            while not self._stop and not self.isInterruptionRequested():
+                try:
+                    data = client.recv(65535)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                if not data:
+                    self.logLine.emit(("tcp_client_closed", {"peer": peer}))
+                    break
+                self.logLine.emit(
+                    ("tcp_recv", {"n": len(data), "data": _preview_bytes(data)})
+                )
+                try:
+                    client.sendall(data)
+                    self.logLine.emit(("tcp_sent", {"n": len(data)}))
+                except OSError as exc:
+                    self.logLine.emit(("send_error", {"err": str(exc)}))
+                    break
+        finally:
+            try:
+                client.close()
+            except OSError:
+                pass
+
+    def _run_udp_server(self) -> None:
+        # 本机服务端：固定监听所有本地地址
+        bind_host = "0.0.0.0"
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._sock = sock
+        try:
+            sock.bind((bind_host, self.port))
+        except OSError as exc:
+            if _is_addr_in_use(exc):
+                self.failed.emit(("port_in_use", {"host": bind_host, "port": self.port}))
+            else:
+                self.failed.emit(("bind_error", {"err": str(exc)}))
+            return
+
+        self.logLine.emit(("udp_listen", {"host": bind_host, "port": self.port}))
+        sock.settimeout(0.5)
+        while not self._stop and not self.isInterruptionRequested():
+            try:
+                data, peer = sock.recvfrom(65535)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            peer_s = f"{peer[0]}:{peer[1]}"
+            self.logLine.emit(
+                (
+                    "udp_recv",
+                    {
+                        "peer": peer_s,
+                        "n": len(data),
+                        "data": _preview_bytes(data),
+                    },
+                )
+            )
+            reply = self.payload if self.payload else data
+            try:
+                sock.sendto(reply, peer)
+                self.logLine.emit(("udp_sent", {"n": len(reply)}))
+            except OSError as exc:
+                self.logLine.emit(("send_error", {"err": str(exc)}))
+
+
+class TracertPortTestPage(QWidget):
+    """Tracert + TCP/UDP 端口测试。"""
+
+    def __init__(self, main_window=None):
+        super().__init__()
+        self.main_window = main_window
+        self._tracert_worker: Optional[TracertWorker] = None
+        self._port_worker: Optional[PortTestWorker] = None
+        self._init_ui()
+        self.retranslate_ui()
+
+    def _lang(self) -> str:
+        if self.main_window and getattr(self.main_window, "current_lang", None):
+            return self.main_window.current_lang
+        return "zh"
+
+    def _tr(self, key: str) -> str:
+        return PAGE_TRANSLATIONS[self._lang()].get(key, key)
+
+    def _format_msg(self, msg) -> str:
+        if isinstance(msg, tuple):
+            key, kwargs = msg
+            template = self._tr(key)
+            try:
+                return template.format(**kwargs)
+            except (KeyError, ValueError):
+                return template
+        if isinstance(msg, str) and msg in PAGE_TRANSLATIONS.get(self._lang(), {}):
+            return self._tr(msg)
+        return str(msg)
+
+    def _append_log(self, edit: QTextEdit, text: str) -> None:
+        edit.append(f"[{_now()}] {text}")
+        edit.moveCursor(QTextCursor.MoveOperation.End)
+
+    def _init_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+
+        splitter = QSplitter(Qt.Orientation.Vertical)
+        splitter.setChildrenCollapsible(False)
+        splitter.setHandleWidth(10)
+        splitter.addWidget(self._build_tracert_section())
+        splitter.addWidget(self._build_port_section())
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 1)
+        layout.addWidget(splitter)
+
+    def _section_title(self) -> QLabel:
+        title = QLabel()
+        title.setObjectName("sectionTitle")
+        title.setStyleSheet(
+            "QLabel#sectionTitle {"
+            "font-size: 14px; font-weight: bold; color: #1f2937;"
+            "padding-bottom: 6px;"
+            "border-bottom: 1px solid #d0d5dd;"
+            "}"
+        )
+        title.setWordWrap(True)
+        return title
+
+    def _make_section_box(self) -> tuple[QFrame, QVBoxLayout]:
+        """带边框分区，与 IP 地址计算页一致。"""
+        box = QFrame()
+        box.setObjectName("sectionBox")
+        box.setStyleSheet(SECTION_STYLE)
+        outer = QVBoxLayout(box)
+        outer.setContentsMargins(10, 10, 10, 10)
+        outer.setSpacing(8)
+        return box, outer
+
+    def _build_tracert_section(self) -> QWidget:
+        page, layout = self._make_section_box()
+
+        self.tracert_section_title = self._section_title()
+        layout.addWidget(self.tracert_section_title)
+
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+
+        self.tracert_target_label = QLabel()
+        self.tracert_target = QLineEdit()
+        form.addRow(self.tracert_target_label, self.tracert_target)
+
+        self.tracert_hops_label = QLabel()
+        self.tracert_hops = QSpinBox()
+        self.tracert_hops.setRange(1, 64)
+        self.tracert_hops.setValue(30)
+        form.addRow(self.tracert_hops_label, self.tracert_hops)
+
+        self.tracert_probes_label = QLabel()
+        self.tracert_probes = QSpinBox()
+        self.tracert_probes.setRange(1, 5)
+        self.tracert_probes.setValue(3)
+        form.addRow(self.tracert_probes_label, self.tracert_probes)
+
+        self.tracert_timeout_label = QLabel()
+        self.tracert_timeout = QDoubleSpinBox()
+        self.tracert_timeout.setRange(0.5, 30.0)
+        self.tracert_timeout.setSingleStep(0.5)
+        self.tracert_timeout.setDecimals(1)
+        self.tracert_timeout.setValue(2.0)
+        form.addRow(self.tracert_timeout_label, self.tracert_timeout)
+        layout.addLayout(form)
+
+        controls = QHBoxLayout()
+        self.tracert_start_btn = QPushButton()
+        self.tracert_start_btn.clicked.connect(self._on_tracert_start)
+        self.tracert_stop_btn = QPushButton()
+        self.tracert_stop_btn.clicked.connect(self._on_tracert_stop)
+        self.tracert_stop_btn.setEnabled(False)
+        self.tracert_reset_btn = QPushButton()
+        self.tracert_reset_btn.clicked.connect(self._on_tracert_reset_defaults)
+        self.tracert_clear_btn = QPushButton()
+        self.tracert_clear_btn.clicked.connect(lambda: self.tracert_log.clear())
+        controls.addWidget(self.tracert_start_btn)
+        controls.addWidget(self.tracert_stop_btn)
+        controls.addWidget(self.tracert_reset_btn)
+        controls.addWidget(self.tracert_clear_btn)
+        controls.addStretch()
+        layout.addLayout(controls)
+
+        self.tracert_log = QTextEdit()
+        self.tracert_log.setReadOnly(True)
+        self.tracert_log.setFont(QFont("Menlo" if platform == "darwin" else "Consolas", 10))
+        self.tracert_log.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
+        layout.addWidget(self.tracert_log)
+        return page
+
+    def _build_port_section(self) -> QWidget:
+        page, layout = self._make_section_box()
+
+        self.port_section_title = self._section_title()
+        layout.addWidget(self.port_section_title)
+
+        form = QFormLayout()
+        form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        self._port_form = form
+
+        self.port_mode_label = QLabel()
+        self.port_mode = QComboBox()
+        self.port_mode.addItem("", "client")
+        self.port_mode.addItem("", "server")
+        self.port_mode.currentIndexChanged.connect(self._on_port_mode_changed)
+        form.addRow(self.port_mode_label, self.port_mode)
+
+        self.port_proto_label = QLabel()
+        self.port_proto = QComboBox()
+        self.port_proto.addItem("TCP", "tcp")
+        self.port_proto.addItem("UDP", "udp")
+        self.port_proto.currentIndexChanged.connect(self._on_port_mode_changed)
+        form.addRow(self.port_proto_label, self.port_proto)
+
+        self.port_host_label = QLabel()
+        self.port_host = QLineEdit()
+        form.addRow(self.port_host_label, self.port_host)
+
+        self.port_port_label = QLabel()
+        self.port_port = QSpinBox()
+        self.port_port.setRange(1, 65535)
+        self.port_port.setValue(8080)
+        form.addRow(self.port_port_label, self.port_port)
+
+        self.port_timeout_label = QLabel()
+        self.port_timeout = QDoubleSpinBox()
+        self.port_timeout.setRange(0.5, 60.0)
+        self.port_timeout.setSingleStep(0.5)
+        self.port_timeout.setDecimals(1)
+        self.port_timeout.setValue(3.0)
+        form.addRow(self.port_timeout_label, self.port_timeout)
+
+        self.port_payload_label = QLabel()
+        self.port_payload = QLineEdit()
+        form.addRow(self.port_payload_label, self.port_payload)
+        layout.addLayout(form)
+
+        self.port_hint = QLabel()
+        self.port_hint.setWordWrap(True)
+        self.port_hint.setVisible(False)
+        layout.addWidget(self.port_hint)
+
+        controls = QHBoxLayout()
+        self.port_start_btn = QPushButton()
+        self.port_start_btn.clicked.connect(self._on_port_start)
+        self.port_stop_btn = QPushButton()
+        self.port_stop_btn.clicked.connect(self._on_port_stop)
+        self.port_stop_btn.setEnabled(False)
+        self.port_reset_btn = QPushButton()
+        self.port_reset_btn.clicked.connect(self._on_port_reset_defaults)
+        self.port_clear_btn = QPushButton()
+        self.port_clear_btn.clicked.connect(lambda: self.port_log.clear())
+        controls.addWidget(self.port_start_btn)
+        controls.addWidget(self.port_stop_btn)
+        controls.addWidget(self.port_reset_btn)
+        controls.addWidget(self.port_clear_btn)
+        controls.addStretch()
+        layout.addLayout(controls)
+
+        self.port_log = QTextEdit()
+        self.port_log.setReadOnly(True)
+        self.port_log.setFont(QFont("Menlo" if platform == "darwin" else "Consolas", 10))
+        self.port_log.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
+        layout.addWidget(self.port_log)
+        return page
+
+    def retranslate_ui(self) -> None:
+        tr = self._tr
+        self.tracert_section_title.setText(tr("section_tracert"))
+        self.port_section_title.setText(tr("section_port"))
+
+        self.tracert_target_label.setText(tr("target"))
+        self.tracert_target.setPlaceholderText(tr("target_placeholder"))
+        self.tracert_hops_label.setText(tr("max_hops"))
+        self.tracert_probes_label.setText(tr("probes"))
+        self.tracert_timeout_label.setText(tr("timeout"))
+        self.tracert_start_btn.setText(tr("start"))
+        self.tracert_stop_btn.setText(tr("stop"))
+        self.tracert_reset_btn.setText(tr("reset_defaults"))
+        self.tracert_clear_btn.setText(tr("clear"))
+
+        self.port_mode_label.setText(tr("mode"))
+        self.port_mode.setItemText(0, tr("mode_client"))
+        self.port_mode.setItemText(1, tr("mode_server"))
+        self.port_proto_label.setText(tr("protocol"))
+        self.port_host_label.setText(tr("host"))
+        self.port_host.setPlaceholderText(tr("host_client_placeholder"))
+        self.port_port_label.setText(tr("port"))
+        self.port_timeout_label.setText(tr("timeout"))
+        self.port_payload_label.setText(tr("payload"))
+        self.port_payload.setPlaceholderText(tr("payload_placeholder"))
+        self.port_start_btn.setText(tr("start"))
+        self.port_stop_btn.setText(tr("stop"))
+        self.port_reset_btn.setText(tr("reset_defaults"))
+        self.port_clear_btn.setText(tr("clear"))
+        self._on_port_mode_changed()
+
+    def _on_port_mode_changed(self) -> None:
+        role = self.port_mode.currentData()
+        is_server = role == "server"
+        is_tcp = self.port_proto.currentData() == "tcp"
+        # TCP 服务端固定回显，不使用「发送内容」
+        show_payload = not (is_server and is_tcp)
+        # 用 setRowVisible 折叠整行，避免仅 setVisible 后表单内容居中
+        form = self._port_form
+        form.setRowVisible(self.port_host, not is_server)
+        form.setRowVisible(self.port_timeout, not is_server)
+        form.setRowVisible(self.port_payload, show_payload)
+        self.port_hint.setVisible(is_server)
+        if is_server:
+            self.port_hint.setText(f"{self._tr('listen_hint')} {self._tr('echo_note')}")
+        else:
+            self.port_hint.clear()
+        # 运行中保持表单只读；结束后再恢复可编辑
+        running = bool(self._port_worker and self._port_worker.isRunning())
+        self._set_port_inputs_enabled(not running)
+
+    def _on_tracert_reset_defaults(self) -> None:
+        if self._tracert_worker and self._tracert_worker.isRunning():
+            return
+        self.tracert_target.clear()
+        self.tracert_hops.setValue(30)
+        self.tracert_probes.setValue(3)
+        self.tracert_timeout.setValue(2.0)
+
+    def _on_port_reset_defaults(self) -> None:
+        if self._port_worker and self._port_worker.isRunning():
+            return
+        self.port_mode.setCurrentIndex(0)
+        self.port_proto.setCurrentIndex(0)
+        self.port_host.clear()
+        self.port_port.setValue(8080)
+        self.port_timeout.setValue(3.0)
+        self.port_payload.clear()
+        self._on_port_mode_changed()
+
+    # ----- Tracert -----
+
+    def _on_tracert_start(self) -> None:
+        target = self.tracert_target.text().strip()
+        if not target:
+            QMessageBox.warning(self, "", self._tr("empty_target"))
+            return
+        if self._tracert_worker and self._tracert_worker.isRunning():
+            return
+
+        self._append_log(self.tracert_log, self._tr("tracert_running"))
+        self.tracert_start_btn.setEnabled(False)
+        self.tracert_stop_btn.setEnabled(True)
+        self.tracert_reset_btn.setEnabled(False)
+        self.tracert_target.setEnabled(False)
+        self.tracert_hops.setEnabled(False)
+        self.tracert_probes.setEnabled(False)
+        self.tracert_timeout.setEnabled(False)
+
+        worker = TracertWorker(
+            target,
+            self.tracert_hops.value(),
+            self.tracert_timeout.value(),
+            probes=self.tracert_probes.value(),
+            parent=self,
+        )
+        worker.lineReceived.connect(self._on_tracert_line)
+        worker.finishedOk.connect(self._on_tracert_finished)
+        worker.failed.connect(self._on_tracert_failed)
+        worker.finished.connect(self._on_tracert_thread_done)
+        self._tracert_worker = worker
+        worker.start()
+
+    def _on_tracert_line(self, msg) -> None:
+        self._append_log(self.tracert_log, self._format_msg(msg))
+
+    def _on_tracert_stop(self) -> None:
+        worker = self._tracert_worker
+        if worker and worker.isRunning():
+            worker.requestInterruption()
+            self._append_log(self.tracert_log, self._tr("tracert_stopped"))
+
+    def _on_tracert_finished(self) -> None:
+        self._append_log(self.tracert_log, self._tr("tracert_done"))
+
+    def _on_tracert_failed(self, err: str) -> None:
+        mapping = {
+            "missing_icmplib": "missing_icmplib",
+            "permission_error": "permission_error",
+            "resolve_fail": "tracert_resolve_fail",
+        }
+        key = mapping.get(err)
+        msg = self._tr(key) if key else self._tr("tracert_failed").format(err=err)
+        self._append_log(self.tracert_log, msg)
+        if key in ("missing_icmplib", "permission_error"):
+            QMessageBox.warning(self, "", msg)
+
+    def _on_tracert_thread_done(self) -> None:
+        self.tracert_start_btn.setEnabled(True)
+        self.tracert_stop_btn.setEnabled(False)
+        self.tracert_reset_btn.setEnabled(True)
+        self.tracert_target.setEnabled(True)
+        self.tracert_hops.setEnabled(True)
+        self.tracert_probes.setEnabled(True)
+        self.tracert_timeout.setEnabled(True)
+
+    # ----- Port test -----
+
+    def _set_port_inputs_enabled(self, enabled: bool) -> None:
+        self.port_mode.setEnabled(enabled)
+        self.port_proto.setEnabled(enabled)
+        self.port_host.setEnabled(enabled)
+        self.port_port.setEnabled(enabled)
+        self.port_timeout.setEnabled(enabled)
+        self.port_payload.setEnabled(enabled)
+
+    def _on_port_start(self) -> None:
+        if self._port_worker and self._port_worker.isRunning():
+            return
+
+        role = self.port_mode.currentData()
+        protocol = self.port_proto.currentData()
+        host = self.port_host.text().strip() if role == "client" else "0.0.0.0"
+        port = self.port_port.value()
+        timeout = self.port_timeout.value()
+        payload_text = self.port_payload.text()
+        payload = payload_text.encode("utf-8") if payload_text else b""
+
+        if role == "client" and not host:
+            QMessageBox.warning(self, "", self._tr("empty_host"))
+            return
+        if not (1 <= port <= 65535):
+            QMessageBox.warning(self, "", self._tr("invalid_port"))
+            return
+
+        self.port_start_btn.setEnabled(False)
+        self.port_stop_btn.setEnabled(True)
+        self.port_reset_btn.setEnabled(False)
+        self._set_port_inputs_enabled(False)
+
+        worker = PortTestWorker(
+            role=role,
+            protocol=protocol,
+            host=host,
+            port=port,
+            timeout=timeout,
+            payload=payload,
+            parent=self,
+        )
+        worker.logLine.connect(self._on_port_log)
+        worker.finishedOk.connect(self._on_port_finished_ok)
+        worker.failed.connect(self._on_port_failed)
+        worker.finished.connect(self._on_port_thread_done)
+        self._port_worker = worker
+        worker.start()
+
+    def _on_port_stop(self) -> None:
+        worker = self._port_worker
+        if worker and worker.isRunning():
+            worker.requestInterruption()
+            key = "server_stopped" if worker.role == "server" else "test_stopped"
+            self._append_log(self.port_log, self._tr(key))
+
+    def _on_port_log(self, msg) -> None:
+        self._append_log(self.port_log, self._format_msg(msg))
+
+    def _on_port_finished_ok(self) -> None:
+        if self.port_mode.currentData() == "server":
+            self._append_log(self.port_log, self._tr("server_stopped"))
+
+    def _on_port_failed(self, err) -> None:
+        msg = self._format_msg(err)
+        self._append_log(self.port_log, msg)
+        if isinstance(err, tuple) and err[0] == "port_in_use":
+            QMessageBox.warning(self, "", msg)
+
+    def _on_port_thread_done(self) -> None:
+        self.port_start_btn.setEnabled(True)
+        self.port_stop_btn.setEnabled(False)
+        self.port_reset_btn.setEnabled(True)
+        self._set_port_inputs_enabled(True)
+        self._on_port_mode_changed()
