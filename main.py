@@ -75,7 +75,7 @@ TRANSLATIONS = {
         "menu_help": "帮助",
         "action_about": "关于",
         "about_title": "关于网络工程师工具",
-        "about_description": "包含IPv4地址计算、网卡IP地址设置、TCP/UDP端口测试、tracert与文本对比、批量ping功能的网络工程师运维工具集",
+        "about_description": "包含IPv4地址计算、网卡IP地址设置、TCP/UDP端口测试、tracert与文本对比、批量ping功能的网络工程师运维工具集（MIT 开源免费协议）",
         "about_project": "项目地址",
         "nav_text_compare": "文本对比",
         "nav_ip_calculator": "IP地址计算",
@@ -106,7 +106,7 @@ TRANSLATIONS = {
         "menu_help": "Help",
         "action_about": "About",
         "about_title": "About Network Engineer Tools",
-        "about_description": "A network engineering operations toolkit featuring IPv4 address calculation, network adapter IP configuration, TCP/UDP port testing, traceroute, text comparison, and batch ping.",
+        "about_description": "A network engineering operations toolkit featuring IPv4 address calculation, network adapter IP configuration, TCP/UDP port testing, traceroute, text comparison, and batch ping (MIT open source free license)",
         "about_project": "Project",
         "nav_text_compare": "Text Compare",
         "nav_ip_calculator": "IP Calculator",
@@ -318,6 +318,8 @@ class NetworkEngineerTools(QMainWindow):
 
         self.menu_help = menubar.addMenu("")
         self.action_about = QAction("", self)
+        # macOS 会按文案把 “About” 挪到应用菜单；固定留在帮助菜单里
+        self.action_about.setMenuRole(QAction.MenuRole.NoRole)
         self.action_about.triggered.connect(self._show_about)
         self.menu_help.addAction(self.action_about)
 
@@ -570,7 +572,11 @@ class NetworkEngineerTools(QMainWindow):
         self._update_pin_action_text()
 
         self.menu_lang.setTitle(tr["menu_lang"])
-        self.menu_help.setTitle(tr["menu_help"])
+        help_title = tr["menu_help"]
+        if platform == "darwin" and help_title == "Help":
+            # 标题恰好为 Help 时，AppKit 会把它当成系统帮助菜单，只留下搜索框
+            help_title += "\u200b"
+        self.menu_help.setTitle(help_title)
         self.action_about.setText(tr["action_about"])
 
         for item, btn in self.nav_buttons.items():
@@ -598,14 +604,13 @@ class NetworkEngineerTools(QMainWindow):
         dialog.setWindowTitle(tr["about_title"])
         dialog.setModal(True)
 
-        dialog.setMinimumSize(500, 100)
-        dialog.resize(550, 110)
+        dialog.setMinimumSize(500, 170)
+        dialog.resize(600, 170)
 
         layout = QVBoxLayout(dialog)
         description = QLabel(tr["about_description"])
         description.setWordWrap(True)
         layout.addWidget(description)
-
         project_label = QLabel(
             f'{tr["about_project"]}:\n'
             "https://github.com/zhuhezhang/network_engineer_tools\n"

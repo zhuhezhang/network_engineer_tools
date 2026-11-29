@@ -84,3 +84,7 @@ pyinstaller -F -w main.py
 ```
 
 PySide6 应用也可以使用 Nuitka 构建；Windows 下可按项目需要配置 GUI 模式和产品信息。单文件模式可能被部分安全软件误报，发布前建议在目标环境充分测试。
+
+## 许可证
+
+本项目源码采用 [MIT License](LICENSE)。第三方依赖的许可证说明见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。

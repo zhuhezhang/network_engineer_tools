@@ -84,3 +84,7 @@ pyinstaller -F -w main.py
 ```
 
 Nuitka can also be used to build the PySide6 application with platform-specific GUI and product settings. Single-file builds may be flagged by some security software, so test the packaged application thoroughly in the target environment before distribution.
+
+## License
+
+This project’s source code is released under the [MIT License](LICENSE). Third-party dependency licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
