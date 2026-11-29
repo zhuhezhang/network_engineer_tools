@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QSplitter,
     QSplitterHandle,
     QTextEdit,
@@ -341,14 +342,20 @@ class FindReplaceDialog(QDialog):
         self.find_label = QLabel("查找(&N):")
         self.find_edit = QLineEdit()
         self.find_label.setBuddy(self.find_edit)
+        self.find_label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        self.find_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         self.replace_label = QLabel("替换为(&P):")
         self.replace_edit = QLineEdit()
         self.replace_label.setBuddy(self.replace_edit)
+        self.replace_label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        self.replace_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         self.case_check = QCheckBox("大小写匹配(&C)")
         self.whole_check = QCheckBox("全词匹配(&W)")
         self.regex_check = QCheckBox("正则表达式(&E)")
+        self.match_count_label = QLabel("")
+        self.match_count_label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
 
         self.replace_all_btn = QPushButton("全部替换(&A)")
         self.replace_all_btn.setAutoDefault(False)
@@ -363,16 +370,19 @@ class FindReplaceDialog(QDialog):
 
         grid = QGridLayout()
         grid.addWidget(self.find_label, 0, 0)
-        grid.addWidget(self.find_edit, 0, 1, 1, 3)
+        grid.addWidget(self.find_edit, 0, 1)
         grid.addWidget(self.replace_label, 1, 0)
-        grid.addWidget(self.replace_edit, 1, 1, 1, 3)
+        grid.addWidget(self.replace_edit, 1, 1)
+        grid.setColumnStretch(0, 0)
+        grid.setColumnStretch(1, 1)
 
         options_layout = QHBoxLayout()
         options_layout.addWidget(self.case_check)
         options_layout.addWidget(self.whole_check)
         options_layout.addWidget(self.regex_check)
+        options_layout.addWidget(self.match_count_label)
         options_layout.addStretch()
-        grid.addLayout(options_layout, 2, 0, 1, 4)
+        grid.addLayout(options_layout, 2, 0, 1, 2)
 
         btn_layout = QHBoxLayout()
         btn_layout.addWidget(self.replace_all_btn)
@@ -380,7 +390,7 @@ class FindReplaceDialog(QDialog):
         btn_layout.addWidget(self.find_prev_btn)
         btn_layout.addWidget(self.find_next_btn)
         btn_layout.addWidget(self.close_btn)
-        grid.addLayout(btn_layout, 3, 0, 1, 4)
+        grid.addLayout(btn_layout, 3, 0, 1, 2)
         self.setLayout(grid)
 
         grid.setContentsMargins(10, 10, 10, 10)
@@ -461,6 +471,7 @@ class FindReplaceDialog(QDialog):
                     self.text_compare_tool.status_bar.showMessage(msg, 5000)
                 self.current_matches = []
                 self.editor.highlight_search_text("", False, False, False)
+                self._update_statusbar_according_to_matches(0, 0)
                 return
 
         self.regex_error_flag = False
@@ -495,12 +506,15 @@ class FindReplaceDialog(QDialog):
     def _update_statusbar_according_to_matches(self, index, total):
         tr = TRANSLATIONS[self.text_compare_tool.current_lang]
         if self.find_edit.text() != "":
+            self.match_count_label.setText(f"{index}/{total}")
             if total == 0:
                 msg = tr["msg_not_found"].format(text=self.find_edit.text())
             else:
                 msg = tr["msg_index"].format(idx=index, total=total)
             if hasattr(self.text_compare_tool, 'status_bar'):
                 self.text_compare_tool.status_bar.showMessage(msg, 5000)
+        else:
+            self.match_count_label.setText("")
 
     def _update_button_state(self):
         if self.editor is not None:
@@ -520,6 +534,7 @@ class FindReplaceDialog(QDialog):
         if visible:
             self._update_highlights()
         else:
+            self.match_count_label.setText("")
             if self.editor and hasattr(self.editor, 'highlight_search_text'):
                 self.editor.highlight_search_text("", False, False, False)
                 if hasattr(self.text_compare_tool, 'status_bar'):
