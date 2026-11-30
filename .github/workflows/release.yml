@@ -18,7 +18,7 @@ jobs:
     name: Check tag version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Ensure tag matches app / README versions
         if: startsWith(github.ref, 'refs/tags/')
@@ -62,10 +62,10 @@ jobs:
             target_arch: x86_64
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -225,34 +225,49 @@ jobs:
           $VERSION_NUM = $VERSION.TrimStart("v")
           # WiX Product/@Version needs up to 4 numeric parts.
           if ($VERSION_NUM -notmatch '^\d+\.\d+\.\d+') { throw "Unexpected version: $VERSION_NUM" }
-          $parts = $VERSION_NUM.Split("-")[0].Split(".")
-          while ($parts.Count -lt 4) { $parts += "0" }
-          $ProductVersion = ($parts[0..3] -join ".")
+          $parts = [System.Collections.Generic.List[string]]::new()
+          $parts.AddRange([string[]]$VERSION_NUM.Split("-")[0].Split("."))
+          while ($parts.Count -lt 4) { $parts.Add("0") }
+          $ProductVersion = ($parts.GetRange(0, 4) -join ".")
+          if ($ProductVersion -notmatch '^\d+(\.\d+){1,3}$') {
+            throw "Invalid ProductVersion: $ProductVersion"
+          }
+          Write-Host "ProductVersion=$ProductVersion"
 
           choco install wixtoolset -y --no-progress
-          $candle = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin\candle.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $candle) { throw "candle.exe not found after installing WiX" }
-          $env:PATH = "$($candle.DirectoryName);$env:PATH"
+          $wixBin = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin" -Directory |
+            Select-Object -First 1
+          if (-not $wixBin) { throw "WiX bin directory not found after installing WiX" }
+          $candle = Join-Path $wixBin.FullName "candle.exe"
+          $light = Join-Path $wixBin.FullName "light.exe"
 
           New-Item -ItemType Directory -Force -Path release | Out-Null
           $outMsi = "release\network_engineer_tools-$VERSION-windows-x86_64.msi"
-          candle.exe -nologo `
-            -dProductVersion=$ProductVersion `
-            -dSourceExe="$PWD\dist\network_engineer_tools.exe" `
-            -dLicenseRtf="$PWD\packaging\windows\license.rtf" `
+          $sourceExe = Join-Path $PWD.Path "dist\network_engineer_tools.exe"
+          $licenseRtf = Join-Path $PWD.Path "packaging\windows\license.rtf"
+          $wixobj = Join-Path $PWD.Path "packaging\windows\product.wixobj"
+          $wxs = Join-Path $PWD.Path "packaging\windows\product.wxs"
+
+          # Quote -d* args so PowerShell expands variables before candle sees them.
+          & $candle -nologo `
+            "-dProductVersion=$ProductVersion" `
+            "-dSourceExe=$sourceExe" `
+            "-dLicenseRtf=$licenseRtf" `
             -ext WixUIExtension `
-            -o packaging\windows\product.wixobj `
-            packaging\windows\product.wxs
-          light.exe -nologo `
+            -o $wixobj `
+            $wxs
+          if (-not (Test-Path $wixobj)) { throw "candle.exe did not produce product.wixobj" }
+
+          & $light -nologo `
             -ext WixUIExtension `
             -cultures:en-us `
             -o $outMsi `
-            packaging\windows\product.wixobj
+            $wixobj
           if (-not (Test-Path $outMsi)) { throw "MSI was not produced" }
           "MSI=$($outMsi -replace '\\','/')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Upload portable artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.name }}
           path: release/network_engineer_tools-*
@@ -268,10 +283,10 @@ jobs:
       options: --privileged
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Download Linux x86_64 package
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: linux-x86_64
           path: dist-download
@@ -294,7 +309,7 @@ jobs:
           cache-key: flatpak-builder-${{ github.sha }}
 
       - name: Upload Flatpak artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: linux-x86_64-flatpak
           path: network_engineer_tools-${{ github.ref_name }}-linux-x86_64.flatpak
@@ -306,10 +321,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: artifacts
           merge-multiple: true
+
 
       - name: List release files
         run: find artifacts -type f | sort
