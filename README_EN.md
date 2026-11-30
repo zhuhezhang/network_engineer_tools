@@ -1,6 +1,6 @@
 # Network Engineer Tools
 
-Current version: v0.0.1
+Current version: v0.0.2
 
 A desktop toolkit built with Python and PySide6 for network engineers and everyday network troubleshooting. It brings IPv4 subnet calculations, network adapter IP configuration, TCP/UDP port testing, traceroute, text comparison, and batch connectivity checks into one application, with support for both Chinese and English interfaces.
 
