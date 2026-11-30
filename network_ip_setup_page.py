@@ -428,6 +428,7 @@ class NetworkIpSetupPage(QWidget):
         form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
         self.interface_combo = QComboBox()
+        self.interface_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.interface_combo.currentIndexChanged.connect(self._on_interface_changed)
         self.interface_label = QLabel()
         form.addRow(self.interface_label, self.interface_combo)
@@ -965,8 +966,23 @@ class NetworkIpSetupPage(QWidget):
         self._interfaces = interfaces
         self.interface_combo.blockSignals(True)
         self.interface_combo.clear()
+        interface_view = self.interface_combo.view()
+        self.interface_combo.setMinimumWidth(0)
+        interface_view.setMinimumWidth(0)
         for item in interfaces:
             self.interface_combo.addItem(item["name"], item)
+        popup_width = max(
+            (
+                self.interface_combo.fontMetrics().horizontalAdvance(item["name"])
+                for item in interfaces
+            ),
+            default=0,
+        )
+        if popup_width:
+            # 下拉框在异步加载前已经确定了宽度，需要按完整网卡名称重新设置控件和弹出列表宽度。
+            combo_width = popup_width + 32
+            self.interface_combo.setMinimumWidth(combo_width)
+            interface_view.setMinimumWidth(combo_width)
         if select_name:
             target = self.interface_combo.findText(select_name)
             if target >= 0:
