@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Network Engineer Tools
+Name[zh_CN]=网络工程师工具
+GenericName=Network Toolkit
+GenericName[zh_CN]=网络运维工具集
+Comment=IPv4 calculator, NIC IP setup, traceroute, port test, text compare, and batch ping
+Comment[zh_CN]=IPv4 计算、网卡 IP 配置、tracert、端口测试、文本对比与批量 ping
+Exec=network_engineer_tools
+Icon=network-engineer-tools
+Terminal=false
+Categories=Network;Utility;
+Keywords=network;ping;ip;traceroute;subnet;
+StartupNotify=true
+StartupWMClass=network_engineer_tools

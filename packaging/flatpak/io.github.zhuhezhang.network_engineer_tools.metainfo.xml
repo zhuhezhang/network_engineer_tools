@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.zhuhezhang.network_engineer_tools</id>
+  <name>Network Engineer Tools</name>
+  <summary>Desktop toolkit for network engineers</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <developer_name>zhuhezhang</developer_name>
+  <url type="homepage">https://github.com/zhuhezhang/network_engineer_tools</url>
+  <description>
+    <p>
+      A PySide6 desktop toolkit with IPv4 subnet calculation, NIC IP configuration,
+      traceroute, TCP/UDP port testing, text comparison, and batch ping.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.zhuhezhang.network_engineer_tools.desktop</launchable>
+  <categories>
+    <category>Network</category>
+    <category>Utility</category>
+  </categories>
+</component>

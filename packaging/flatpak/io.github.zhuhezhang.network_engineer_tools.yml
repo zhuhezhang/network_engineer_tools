@@ -1,0 +1,37 @@
+id: io.github.zhuhezhang.network_engineer_tools
+runtime: org.freedesktop.Platform
+runtime-version: "25.08"
+sdk: org.freedesktop.Sdk
+command: network_engineer_tools
+default-branch: stable
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --filesystem=home
+
+modules:
+  - name: network_engineer_tools
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 network_engineer_tools /app/bin/network_engineer_tools
+      - install -Dm644 io.github.zhuhezhang.network_engineer_tools.desktop /app/share/applications/io.github.zhuhezhang.network_engineer_tools.desktop
+      - install -Dm644 io.github.zhuhezhang.network_engineer_tools.metainfo.xml /app/share/metainfo/io.github.zhuhezhang.network_engineer_tools.metainfo.xml
+      - install -Dm644 icon.png /app/share/icons/hicolor/512x512/apps/io.github.zhuhezhang.network_engineer_tools.png
+      - install -Dm644 THIRD_PARTY_LICENSES.md /app/share/doc/network_engineer_tools/THIRD_PARTY_LICENSES.md
+    sources:
+      - type: file
+        path: ../../dist-flatpak/network_engineer_tools
+        dest-filename: network_engineer_tools
+      - type: file
+        path: io.github.zhuhezhang.network_engineer_tools.desktop
+      - type: file
+        path: io.github.zhuhezhang.network_engineer_tools.metainfo.xml
+      - type: file
+        path: ../icon.png
+        dest-filename: icon.png
+      - type: file
+        path: ../../THIRD_PARTY_LICENSES.md

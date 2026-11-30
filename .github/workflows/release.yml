@@ -1,0 +1,332 @@
+name: Release
+
+# Build packages for Windows / Linux / macOS (similar asset types to zinterm,
+# without glibc228 variants and without certificate code signing).
+#  - Push a tag like `v0.0.1` -> build all platforms and attach archives to a GitHub Release
+#  - workflow_dispatch -> build and upload workflow artifacts only (no release)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check-version:
+    name: Check tag version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure tag matches app / README versions
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          APP_VERSION="$(python -c 'from app_version import APP_VERSION; print(APP_VERSION)')"
+          README_ZH="$(sed -n 's/^当前版本：\(v.*\)$/\1/p' README.md | head -n 1)"
+          README_EN="$(sed -n 's/^Current version: \(v.*\)$/\1/p' README_EN.md | head -n 1)"
+          echo "tag=${TAG}"
+          echo "app_version=${APP_VERSION}"
+          echo "readme_zh=${README_ZH}"
+          echo "readme_en=${README_EN}"
+          test "${APP_VERSION}" = "${TAG}"
+          test "${README_ZH}" = "${TAG}"
+          test "${README_EN}" = "${TAG}"
+
+  build:
+    name: ${{ matrix.name }}
+    needs: check-version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x86_64
+            target_arch: ""
+          - os: ubuntu-22.04
+            name: linux-x86_64
+            target_arch: ""
+          - os: ubuntu-22.04-arm
+            name: linux-aarch64
+            target_arch: ""
+          - os: macos-15
+            name: macos-aarch64
+            target_arch: arm64
+          - os: macos-15
+            name: macos-x86_64
+            target_arch: x86_64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Build with PyInstaller
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCH_ARGS=()
+          if [[ -n "${{ matrix.target_arch }}" ]]; then
+            ARCH_ARGS=(--target-arch "${{ matrix.target_arch }}")
+          fi
+          pyinstaller --noconfirm --clean --onefile --windowed \
+            --name network_engineer_tools \
+            --hidden-import=app_version \
+            --hidden-import=icmplib \
+            --hidden-import=charset_normalizer \
+            "${ARCH_ARGS[@]}" \
+            main.py
+          ls -la dist/
+
+      - name: Package portable archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME:-dev}"
+          STAGE="network_engineer_tools-${VERSION}-${{ matrix.name }}"
+          mkdir -p release "$STAGE"
+
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            cp "dist/network_engineer_tools.exe" "$STAGE/"
+            cp README.md README_EN.md THIRD_PARTY_LICENSES.md "$STAGE/" 2>/dev/null || true
+            7z a "release/${STAGE}.zip" "$STAGE" >/dev/null
+            echo "ASSET=${STAGE}.zip" >> "$GITHUB_ENV"
+          elif [[ "${{ runner.os }}" == "macOS" ]]; then
+            if [[ -d "dist/network_engineer_tools.app" ]]; then
+              APP="network_engineer_tools.app"
+              rm -rf "$APP"
+              mv "dist/network_engineer_tools.app" "$APP"
+            elif [[ -f "dist/network_engineer_tools" ]]; then
+              APP="network_engineer_tools.app"
+              mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+              cp "dist/network_engineer_tools" "$APP/Contents/MacOS/"
+              sed "s/__VERSION__/${VERSION#v}/g" packaging/macos/Info.plist.template \
+                > "$APP/Contents/Info.plist"
+            else
+              echo "No macOS build artifact found in dist/"
+              ls -la dist || true
+              exit 1
+            fi
+            ditto -c -k --keepParent "$APP" "release/${STAGE}.zip"
+            echo "ASSET=${STAGE}.zip" >> "$GITHUB_ENV"
+          else
+            BIN="dist/network_engineer_tools"
+            chmod +x "$BIN"
+            cp "$BIN" "$STAGE/"
+            cp README.md README_EN.md THIRD_PARTY_LICENSES.md \
+              packaging/network-engineer-tools.desktop packaging/icon.png \
+              "$STAGE/" 2>/dev/null || true
+            tar -czf "release/${STAGE}.tar.gz" "$STAGE"
+            echo "ASSET=${STAGE}.tar.gz" >> "$GITHUB_ENV"
+            echo "LINUX_BIN=$BIN" >> "$GITHUB_ENV"
+          fi
+          ls -la release/
+
+      - name: Build Debian package
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME:-dev}"
+          VERSION_NUM="${VERSION#v}"
+          if [[ "${{ matrix.name }}" == "linux-aarch64" ]]; then
+            ARCH="arm64"
+            NFPM_ARCH="arm64"
+          else
+            ARCH="amd64"
+            NFPM_ARCH="x86_64"
+          fi
+          curl -sL "https://github.com/goreleaser/nfpm/releases/download/v2.41.3/nfpm_2.41.3_Linux_${NFPM_ARCH}.tar.gz" \
+            | tar -xz nfpm
+          chmod +x nfpm
+
+          mkdir -p packaging/nfpm-root/usr/bin \
+                   packaging/nfpm-root/usr/share/applications \
+                   packaging/nfpm-root/usr/share/icons/hicolor/512x512/apps
+          cp dist/network_engineer_tools packaging/nfpm-root/usr/bin/
+          chmod +x packaging/nfpm-root/usr/bin/network_engineer_tools
+          cp packaging/network-engineer-tools.desktop packaging/nfpm-root/usr/share/applications/
+          cp packaging/icon.png packaging/nfpm-root/usr/share/icons/hicolor/512x512/apps/network-engineer-tools.png
+
+          cat > packaging/nfpm.yaml <<EOF
+          name: network-engineer-tools
+          arch: ${ARCH}
+          platform: linux
+          version: ${VERSION_NUM}
+          section: utils
+          priority: optional
+          maintainer: zhuhezhang <https://github.com/zhuhezhang>
+          description: Desktop toolkit for network engineers
+          homepage: https://github.com/zhuhezhang/network_engineer_tools
+          license: MIT
+          contents:
+            - src: packaging/nfpm-root/usr/bin/network_engineer_tools
+              dst: /usr/bin/network_engineer_tools
+            - src: packaging/nfpm-root/usr/share/applications/network-engineer-tools.desktop
+              dst: /usr/share/applications/network-engineer-tools.desktop
+            - src: packaging/nfpm-root/usr/share/icons/hicolor/512x512/apps/network-engineer-tools.png
+              dst: /usr/share/icons/hicolor/512x512/apps/network-engineer-tools.png
+          EOF
+
+          ./nfpm package --config packaging/nfpm.yaml --packager deb --target release/
+          DEB="$(find release -name '*.deb' -print -quit)"
+          test -n "$DEB"
+          DEST="release/network_engineer_tools-${VERSION}-${{ matrix.name }}.deb"
+          mv "$DEB" "$DEST"
+          echo "DEB=${DEST}" >> "$GITHUB_ENV"
+
+      - name: Build AppImage
+        if: matrix.name == 'linux-x86_64'
+        continue-on-error: true
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME:-dev}"
+          wget -q -O linuxdeploy \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          wget -q -O linuxdeploy-plugin-appimage \
+            https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage
+          chmod +x linuxdeploy linuxdeploy-plugin-appimage
+
+          install -Dm755 dist/network_engineer_tools AppDir/usr/bin/network_engineer_tools
+          install -Dm644 packaging/network-engineer-tools.desktop \
+            AppDir/usr/share/applications/network-engineer-tools.desktop
+          install -Dm644 packaging/icon.png \
+            AppDir/usr/share/icons/hicolor/512x512/apps/network-engineer-tools.png
+
+          ./linuxdeploy --appdir AppDir --output appimage
+          APPIMG="$(ls -1 *.AppImage | head -n 1)"
+          test -n "$APPIMG"
+          DEST="release/network_engineer_tools-${VERSION}-linux-x86_64.AppImage"
+          mv "$APPIMG" "$DEST"
+          echo "APPIMAGE=${DEST}" >> "$GITHUB_ENV"
+
+      - name: Build MSI installer
+        if: matrix.name == 'windows-x86_64'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $VERSION = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "dev" }
+          $VERSION_NUM = $VERSION.TrimStart("v")
+          # WiX Product/@Version needs up to 4 numeric parts.
+          if ($VERSION_NUM -notmatch '^\d+\.\d+\.\d+') { throw "Unexpected version: $VERSION_NUM" }
+          $parts = $VERSION_NUM.Split("-")[0].Split(".")
+          while ($parts.Count -lt 4) { $parts += "0" }
+          $ProductVersion = ($parts[0..3] -join ".")
+
+          choco install wixtoolset -y --no-progress
+          $candle = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin\candle.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $candle) { throw "candle.exe not found after installing WiX" }
+          $env:PATH = "$($candle.DirectoryName);$env:PATH"
+
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          $outMsi = "release\network_engineer_tools-$VERSION-windows-x86_64.msi"
+          candle.exe -nologo `
+            -dProductVersion=$ProductVersion `
+            -dSourceExe="$PWD\dist\network_engineer_tools.exe" `
+            -dLicenseRtf="$PWD\packaging\windows\license.rtf" `
+            -ext WixUIExtension `
+            -o packaging\windows\product.wixobj `
+            packaging\windows\product.wxs
+          light.exe -nologo `
+            -ext WixUIExtension `
+            -cultures:en-us `
+            -o $outMsi `
+            packaging\windows\product.wixobj
+          if (-not (Test-Path $outMsi)) { throw "MSI was not produced" }
+          "MSI=$($outMsi -replace '\\','/')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Upload portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: release/network_engineer_tools-*
+          if-no-files-found: error
+
+  build-flatpak:
+    name: linux-x86_64-flatpak
+    needs: [check-version, build]
+    runs-on: ubuntu-22.04
+    continue-on-error: true
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
+      options: --privileged
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Linux x86_64 package
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-x86_64
+          path: dist-download
+
+      - name: Restore prebuilt binary for Flatpak manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xzf dist-download/*.tar.gz -C dist-download
+          BINARY="$(find dist-download -type f -name network_engineer_tools -perm -111 -print -quit)"
+          test -n "$BINARY"
+          mkdir -p dist-flatpak
+          install -Dm755 "$BINARY" dist-flatpak/network_engineer_tools
+
+      - name: Build Flatpak bundle
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: network_engineer_tools-${{ github.ref_name }}-linux-x86_64.flatpak
+          manifest-path: packaging/flatpak/io.github.zhuhezhang.network_engineer_tools.yml
+          cache-key: flatpak-builder-${{ github.sha }}
+
+      - name: Upload Flatpak artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64-flatpak
+          path: network_engineer_tools-${{ github.ref_name }}-linux-x86_64.flatpak
+
+  release:
+    name: Create GitHub Release
+    needs: [build, build-flatpak]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List release files
+        run: find artifacts -type f | sort
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            artifacts/*.zip
+            artifacts/*.tar.gz
+            artifacts/*.deb
+            artifacts/*.AppImage
+            artifacts/*.flatpak
+            artifacts/*.msi
+          fail_on_unmatched_files: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

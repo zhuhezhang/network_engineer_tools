@@ -1,5 +1,7 @@
 # Network Engineer Tools
 
+Current version: v0.0.1
+
 A desktop toolkit built with Python and PySide6 for network engineers and everyday network troubleshooting. It brings IPv4 subnet calculations, network adapter IP configuration, TCP/UDP port testing, traceroute, text comparison, and batch connectivity checks into one application, with support for both Chinese and English interfaces.
 
 - GitHub: https://github.com/zhuhezhang/network_engineer_tools
@@ -84,6 +86,56 @@ pyinstaller -F -w main.py
 ```
 
 Nuitka can also be used to build the PySide6 application with platform-specific GUI and product settings. Single-file builds may be flagged by some security software, so test the packaged application thoroughly in the target environment before distribution.
+
+Pushing a `v*` tag triggers GitHub Actions to build multi-platform packages with PyInstaller and publish them on [Releases](https://github.com/zhuhezhang/network_engineer_tools/releases). Before publishing, use the release script below so the tag matches `app_version.py` and both README version lines. Releases are not certificate-signed, and glibc228 compatibility builds are not published.
+
+A typical release includes these assets (example for `v0.0.2`):
+
+- `network_engineer_tools-v0.0.2-windows-x86_64.zip`
+- `network_engineer_tools-v0.0.2-windows-x86_64.msi`
+- `network_engineer_tools-v0.0.2-linux-x86_64.tar.gz`
+- `network_engineer_tools-v0.0.2-linux-x86_64.deb`
+- `network_engineer_tools-v0.0.2-linux-x86_64.AppImage`
+- `network_engineer_tools-v0.0.2-linux-x86_64.flatpak`
+- `network_engineer_tools-v0.0.2-linux-aarch64.tar.gz`
+- `network_engineer_tools-v0.0.2-linux-aarch64.deb`
+- `network_engineer_tools-v0.0.2-macos-aarch64.zip`
+- `network_engineer_tools-v0.0.2-macos-x86_64.zip`
+
+`.deb` / AppImage / Flatpak / MSI are best-effort packaging steps; failures there do not block the portable zip / tar.gz assets.
+
+## Release
+
+Use the release helper so the tag points at a commit whose version string already matches the tag. Pass the git remote with `--remote` (this repository commonly uses `github`; it may not be `origin`).
+
+```bash
+python scripts/release.py v0.0.2 --push --remote github
+```
+
+The script:
+
+- requires no uncommitted tracked-file changes
+- updates `app_version.py` and the version lines in `README.md` / `README_EN.md`
+- verifies that `APP_VERSION` matches the tag
+- commits the version bump
+- creates an annotated tag
+- pushes the current branch and tag to the given remote when `--push` is passed
+
+To prepare the commit and tag without pushing:
+
+```bash
+python scripts/release.py v0.0.2 --remote github
+git push github HEAD
+git push github v0.0.2
+```
+
+Dry run (print actions only):
+
+```bash
+python scripts/release.py v0.0.2 --remote github --dry-run
+```
+
+The release workflow builds the multi-platform assets above and creates a GitHub Release after a `v*` tag is pushed. For a tag named `v0.0.2`, `APP_VERSION` and the README version lines in that commit should already be `v0.0.2`. You can also run `workflow_dispatch` from the Actions tab for a trial build (workflow artifacts only; no Release).
 
 ## License
 

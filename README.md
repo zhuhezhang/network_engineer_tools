@@ -1,5 +1,7 @@
 # 网络工程师工具
 
+当前版本：v0.0.1
+
 一款基于 Python 和 PySide6 开发的桌面运维工具集，面向网络工程师及需要进行日常网络排障的用户。应用将IPv4 子网计算、网卡 IP 配置、路由追踪与 TCP/UDP 端口测试、文本差异比较、批量连通性探测整合在统一界面中，并支持中英文界面切换。
 
 - GitHub：https://github.com/zhuhezhang/network_engineer_tools
@@ -84,6 +86,56 @@ pyinstaller -F -w main.py
 ```
 
 PySide6 应用也可以使用 Nuitka 构建；Windows 下可按项目需要配置 GUI 模式和产品信息。单文件模式可能被部分安全软件误报，发布前建议在目标环境充分测试。
+
+推送 `v*` 标签后，GitHub Actions 会自动用 PyInstaller 构建多平台产物，并发布到 [Releases](https://github.com/zhuhezhang/network_engineer_tools/releases)。发布前请走下方发版脚本，保证 tag 与 `app_version.py`、两个 README 中的版本号一致。当前不发布代码签名证书签署的安装包，也不发布 glibc228 兼容专用构建。
+
+每个正式版本通常包含这些附件（以 `v0.0.2` 为例）：
+
+- `network_engineer_tools-v0.0.2-windows-x86_64.zip`
+- `network_engineer_tools-v0.0.2-windows-x86_64.msi`
+- `network_engineer_tools-v0.0.2-linux-x86_64.tar.gz`
+- `network_engineer_tools-v0.0.2-linux-x86_64.deb`
+- `network_engineer_tools-v0.0.2-linux-x86_64.AppImage`
+- `network_engineer_tools-v0.0.2-linux-x86_64.flatpak`
+- `network_engineer_tools-v0.0.2-linux-aarch64.tar.gz`
+- `network_engineer_tools-v0.0.2-linux-aarch64.deb`
+- `network_engineer_tools-v0.0.2-macos-aarch64.zip`
+- `network_engineer_tools-v0.0.2-macos-x86_64.zip`
+
+其中 `.deb` / AppImage / Flatpak / MSI 为附加打包步骤，构建失败时不会阻断便携包（zip / tar.gz）发布。
+
+## 发版
+
+使用发布脚本，让 Git tag 指向的提交本身就已经包含匹配的版本号。远程名通过 `--remote` 传入（本仓库常用 `github`，不一定是 `origin`）。
+
+```bash
+python scripts/release.py v0.0.2 --push --remote github
+```
+
+脚本会：
+
+- 要求已跟踪文件没有未提交改动
+- 更新 `app_version.py` 以及 `README.md` / `README_EN.md` 中的版本号
+- 验证 `APP_VERSION` 与 tag 一致
+- 提交版本号变更
+- 创建 annotated tag
+- 传入 `--push` 时推送到指定远程的当前分支和 tag
+
+如果想先在本地创建提交和 tag，不立即推送：
+
+```bash
+python scripts/release.py v0.0.2 --remote github
+git push github HEAD
+git push github v0.0.2
+```
+
+仅预览将要执行的操作：
+
+```bash
+python scripts/release.py v0.0.2 --remote github --dry-run
+```
+
+Release workflow 会在收到 `v*` tag 后构建上述多平台附件并创建 GitHub Release。例如 tag 为 `v0.0.2` 时，提交中的 `APP_VERSION` 与 README 版本行应为 `v0.0.2`。也可在 Actions 页手动 `workflow_dispatch` 试构建（只上传 workflow artifacts，不创建 Release）。
 
 ## 许可证
 

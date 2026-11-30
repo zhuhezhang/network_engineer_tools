@@ -49,6 +49,7 @@ from ip_calculator_page import IpCalculatorPage
 from batch_ping_page import BatchPingPage
 from network_ip_setup_page import NetworkIpSetupPage
 from tracert_port_test_page import TracertPortTestPage
+from app_version import APP_VERSION
 
 # --- 语言配置字典 ---
 TRANSLATIONS = {
@@ -74,7 +75,7 @@ TRANSLATIONS = {
         "menu_lang": "语言/Language",
         "menu_help": "帮助",
         "action_about": "关于",
-        "about_title": "关于网络工程师工具",
+        "about_title": f"关于网络工程师工具 {APP_VERSION}",
         "about_description": "包含IPv4地址计算、网卡IP地址设置、TCP/UDP端口测试、tracert与文本对比、批量ping功能的网络工程师运维工具集（MIT 开源免费协议）",
         "about_project": "项目地址",
         "nav_text_compare": "文本对比",
@@ -105,7 +106,7 @@ TRANSLATIONS = {
         "menu_lang": "Language/语言",
         "menu_help": "Help",
         "action_about": "About",
-        "about_title": "About Network Engineer Tools",
+        "about_title": f"About Network Engineer Tools {APP_VERSION}",
         "about_description": "A network engineering operations toolkit featuring IPv4 address calculation, network adapter IP configuration, TCP/UDP port testing, traceroute, text comparison, and batch ping (MIT open source free license)",
         "about_project": "Project",
         "nav_text_compare": "Text Compare",
@@ -699,6 +700,10 @@ def _elevated_config_from_args():
 
 
 if __name__ == "__main__":
+    if "--version" in argv or "-V" in argv:
+        print(f"network_engineer_tools {APP_VERSION}")
+        exit(0)
+
     app = QApplication(argv)
     window = NetworkEngineerTools()
     if _arg_value("--page") == "network_ip":
