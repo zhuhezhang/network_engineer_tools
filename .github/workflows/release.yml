@@ -254,7 +254,7 @@ jobs:
           $wxs = Join-Path $PWD.Path "packaging\windows\product.wxs"
 
           # Quote -d* args so PowerShell expands variables before candle sees them.
-          & $candle -nologo `
+          & $candle -nologo -arch x64 `
             "-dProductVersion=$ProductVersion" `
             "-dSourceExe=$sourceExe" `
             "-dLicenseRtf=$licenseRtf" `

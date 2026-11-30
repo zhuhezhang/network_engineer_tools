@@ -11,6 +11,7 @@
         InstallerVersion="500"
         Compressed="yes"
         InstallScope="perMachine"
+        Platform="x64"
         Description="Network Engineer Tools installer" />
 
     <MajorUpgrade
@@ -32,7 +33,7 @@
     </Directory>
 
     <DirectoryRef Id="ApplicationProgramsFolder">
-      <Component Id="ApplicationShortcut" Guid="B8D4F6C2-5E3A-4B9F-8D22-7A1C3E9F02B5">
+      <Component Id="ApplicationShortcut" Guid="B8D4F6C2-5E3A-4B9F-8D22-7A1C3E9F02B5" Win64="yes">
         <Shortcut
             Id="ApplicationStartMenuShortcut"
             Name="Network Engineer Tools"
@@ -51,7 +52,7 @@
     </DirectoryRef>
 
     <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
-      <Component Id="MainExecutable" Guid="C9E5A7D3-6F4B-4C0A-9E33-8B2D4F0A13C6">
+      <Component Id="MainExecutable" Guid="C9E5A7D3-6F4B-4C0A-9E33-8B2D4F0A13C6" Win64="yes">
         <File
             Id="MainExe"
             Name="network_engineer_tools.exe"
