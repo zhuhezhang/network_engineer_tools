@@ -413,6 +413,7 @@ class NetworkEngineerTools(QMainWindow):
         self._save_settings()
 
     def closeEvent(self, event):
+        self.tracert_port_page.shutdown()
         self._save_settings()
         super().closeEvent(event)
 

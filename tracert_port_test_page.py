@@ -2,9 +2,17 @@
 from __future__ import annotations
 
 import errno
+import json
+import os
+import platform as host_platform
+import shutil
 import socket
+import subprocess
+import tempfile
 import time
+import uuid
 from datetime import datetime
+from pathlib import Path
 from sys import platform
 from typing import Optional
 
@@ -27,6 +35,144 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QFrame,
 )
+
+class FirewallError(RuntimeError):
+    """防火墙规则无法创建或删除。"""
+
+
+class FirewallRuleManager:
+    """为一次端口测试创建唯一规则，并只清理自己创建的规则。"""
+
+    _app_id = "NetworkEngineerTools"
+
+    def __init__(self):
+        self._system = host_platform.system()
+        self._rules: list[dict[str, str]] = []
+        self._registry = Path(tempfile.gettempdir()) / "network_engineer_tools_firewall.json"
+
+    def cleanup_stale(self) -> None:
+        self._cleanup_stale_rules()
+
+    def open_port(self, protocol: str, port: int) -> dict[str, str]:
+        protocol = protocol.lower()
+        if protocol not in {"tcp", "udp"}:
+            raise FirewallError(f"不支持的协议：{protocol}")
+        rule = {"id": uuid.uuid4().hex, "protocol": protocol, "port": str(port)}
+        self._run_rule_command(rule, add=True)
+        self._rules.append(rule)
+        self._save_registry()
+        return rule
+
+    def close_port(self, rule: Optional[dict[str, str]]) -> None:
+        if not rule:
+            return
+        try:
+            self._run_rule_command(rule, add=False)
+        finally:
+            self._rules = [item for item in self._rules if item.get("id") != rule.get("id")]
+            self._save_registry()
+
+    def cleanup(self) -> None:
+        for rule in list(self._rules):
+            try:
+                self._run_rule_command(rule, add=False)
+            except FirewallError:
+                pass
+        self._rules.clear()
+        self._save_registry()
+
+    def _rule_name(self, rule: dict[str, str]) -> str:
+        return f"{self._app_id}-{rule['protocol']}-{rule['port']}-{rule['id']}"
+
+    def _run_rule_command(self, rule: dict[str, str], *, add: bool) -> None:
+        if self._system == "Windows":
+            self._run_windows(rule, add)
+        elif self._system == "Darwin":
+            self._run_macos(rule, add)
+        elif self._system == "Linux":
+            self._run_linux(rule, add)
+        else:
+            raise FirewallError(f"不支持的操作系统：{self._system}")
+
+    def _run_windows(self, rule: dict[str, str], add: bool) -> None:
+        action = "add" if add else "delete"
+        command = ["netsh", "advfirewall", "firewall", action, "rule", f"name={self._rule_name(rule)}"]
+        if add:
+            command += ["dir=in", "action=allow", f"protocol={rule['protocol']}", f"localport={rule['port']}", "profile=any"]
+        self._run_privileged(command)
+
+    def _run_macos(self, rule: dict[str, str], add: bool) -> None:
+        anchor = f"{self._app_id}/{rule['id']}"
+        command = ["pfctl", "-a", anchor]
+        if add:
+            self._run_privileged(command + ["-f", "-"], f"pass in proto {rule['protocol']} to any port {rule['port']}\n")
+        else:
+            self._run_privileged(command + ["-F", "rules"])
+
+    def _run_linux(self, rule: dict[str, str], add: bool) -> None:
+        if shutil.which("ufw"):
+            command = ["ufw", "allow" if add else "delete", f"{rule['port']}/{rule['protocol']}", "comment", self._rule_name(rule)]
+            self._run_privileged(command)
+            return
+        if shutil.which("firewall-cmd"):
+            command = ["firewall-cmd", "--permanent", "--add-port" if add else "--remove-port", f"{rule['port']}/{rule['protocol']}"]
+            self._run_privileged(command)
+            self._run_privileged(["firewall-cmd", "--reload"])
+            return
+        if shutil.which("nft"):
+            table = f"{self._app_id.lower()}_{rule['id']}"
+            if add:
+                commands = [
+                    ["nft", "add", "table", "inet", table],
+                    ["nft", "add", "chain", "inet", table, "input", "{", "type", "filter", "hook", "input", "priority", "0", ";", "policy", "accept", ";", "}"],
+                    ["nft", "add", "rule", "inet", table, "input", rule["protocol"], "dport", rule["port"], "accept"],
+                ]
+                for command in commands:
+                    self._run_privileged(command)
+            else:
+                self._run_privileged(["nft", "delete", "table", "inet", table])
+            return
+        raise FirewallError("未找到 ufw、firewall-cmd 或 nft，无法管理 Linux 防火墙")
+
+    def _run_privileged(self, command: list[str], input_text: Optional[str] = None) -> None:
+        if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0:
+            if not shutil.which("pkexec"):
+                raise FirewallError("需要 root 权限，且系统未安装 pkexec")
+            command = ["pkexec", *command]
+        try:
+            result = subprocess.run(command, input=input_text, text=True, capture_output=True, check=False, timeout=20)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise FirewallError(str(exc)) from exc
+        if result.returncode != 0:
+            raise FirewallError((result.stderr or result.stdout or "命令执行失败").strip())
+
+    def _save_registry(self) -> None:
+        try:
+            if self._rules:
+                self._registry.write_text(json.dumps(self._rules), encoding="utf-8")
+            elif self._registry.exists():
+                self._registry.unlink()
+        except OSError:
+            pass
+
+    def _cleanup_stale_rules(self) -> None:
+        try:
+            stale = json.loads(self._registry.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(stale, list):
+            return
+        for rule in stale:
+            if isinstance(rule, dict) and {"id", "protocol", "port"} <= rule.keys():
+                try:
+                    self._run_rule_command(rule, add=False)
+                except FirewallError:
+                    pass
+        try:
+            self._registry.unlink()
+        except OSError:
+            pass
+
 
 SECTION_STYLE = """
 QFrame#sectionBox {
@@ -119,6 +265,9 @@ PAGE_TRANSLATIONS = {
         "udp_no_reply": "已发送，超时内未收到回复（UDP 无响应不一定表示端口关闭）",
         "udp_listen": "UDP 服务端绑定 {host}:{port}",
         "bind_error": "绑定失败：{err}",
+        "firewall_opened": "已放行 {protocol} 端口 {port}",
+        "firewall_error": "防火墙规则创建失败：{err}\n请手动添加防火墙规则或直接关闭防火墙",
+        "firewall_cleanup_error": "防火墙规则清理失败：{err}",
         "port_in_use": "端口已被占用：{host}:{port}\n请更换端口，或先停止占用该端口的程序",
         "connect_error": "连接失败：{err}",
         "send_error": "发送失败：{err}",
@@ -178,6 +327,9 @@ PAGE_TRANSLATIONS = {
         "udp_no_reply": "Sent; no reply within timeout (no UDP reply does not always mean closed)",
         "udp_listen": "UDP server bound to {host}:{port}",
         "bind_error": "Bind failed: {err}",
+        "firewall_opened": "Allowed {protocol} port {port}",
+        "firewall_error": "Failed to create firewall rule: {err}\nPlease add the firewall rule manually or disable the firewall",
+        "firewall_cleanup_error": "Failed to remove firewall rule: {err}",
         "port_in_use": "Port already in use: {host}:{port}\nChoose another port, or stop the process using it",
         "connect_error": "Connect failed: {err}",
         "send_error": "Send failed: {err}",
@@ -368,6 +520,7 @@ class PortTestWorker(QThread):
         port: int,
         timeout: float,
         payload: bytes,
+        firewall: Optional[FirewallRuleManager] = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -379,6 +532,9 @@ class PortTestWorker(QThread):
         self.payload = payload
         self._sock: Optional[socket.socket] = None
         self._stop = False
+        self.firewall = firewall if role == "server" else None
+        self.firewall_rule: Optional[dict[str, str]] = None
+        self._failed = False
 
     def requestInterruption(self) -> None:
         self._stop = True
@@ -402,7 +558,7 @@ class PortTestWorker(QThread):
                     self._run_tcp_server()
                 else:
                     self._run_udp_server()
-            if not self._stop and not self.isInterruptionRequested():
+            if not self._failed and not self._stop and not self.isInterruptionRequested():
                 self.finishedOk.emit()
         except Exception as exc:  # pragma: no cover
             if not self._stop and not self.isInterruptionRequested():
@@ -415,6 +571,12 @@ class PortTestWorker(QThread):
                     sock.close()
                 except OSError:
                     pass
+            if self.firewall is not None and self.firewall_rule is not None:
+                try:
+                    self.firewall.close_port(self.firewall_rule)
+                except FirewallError as exc:
+                    self.logLine.emit(("firewall_cleanup_error", {"err": str(exc)}))
+                self.firewall_rule = None
 
     def _run_tcp_client(self) -> None:
         self.logLine.emit(("tcp_connecting", {"host": self.host, "port": self.port}))
@@ -498,9 +660,23 @@ class PortTestWorker(QThread):
                 self.logLine.emit(str(exc))
                 self.logLine.emit("result_unreachable")
 
+    def _open_firewall(self) -> bool:
+        if self.firewall is None:
+            return True
+        try:
+            self.firewall.cleanup_stale()
+            self.firewall_rule = self.firewall.open_port(self.protocol, self.port)
+            self.logLine.emit(("firewall_opened", {"protocol": self.protocol, "port": self.port}))
+            return True
+        except FirewallError as exc:
+            self.failed.emit(("firewall_error", {"err": str(exc)}))
+            return True
+
     def _run_tcp_server(self) -> None:
         # 本机服务端：固定监听所有本地地址
         bind_host = "0.0.0.0"
+        if not self._open_firewall():
+            return
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._sock = sock
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -508,6 +684,7 @@ class PortTestWorker(QThread):
             sock.bind((bind_host, self.port))
             sock.listen(5)
         except OSError as exc:
+            self._failed = True
             if _is_addr_in_use(exc):
                 self.failed.emit(("port_in_use", {"host": bind_host, "port": self.port}))
             else:
@@ -558,11 +735,14 @@ class PortTestWorker(QThread):
     def _run_udp_server(self) -> None:
         # 本机服务端：固定监听所有本地地址
         bind_host = "0.0.0.0"
+        if not self._open_firewall():
+            return
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._sock = sock
         try:
             sock.bind((bind_host, self.port))
         except OSError as exc:
+            self._failed = True
             if _is_addr_in_use(exc):
                 self.failed.emit(("port_in_use", {"host": bind_host, "port": self.port}))
             else:
@@ -605,6 +785,7 @@ class TracertPortTestPage(QWidget):
         self.main_window = main_window
         self._tracert_worker: Optional[TracertWorker] = None
         self._port_worker: Optional[PortTestWorker] = None
+        self._firewall = FirewallRuleManager()
         self._init_ui()
         self.retranslate_ui()
 
@@ -986,6 +1167,7 @@ class TracertPortTestPage(QWidget):
             port=port,
             timeout=timeout,
             payload=payload,
+            firewall=self._firewall,
             parent=self,
         )
         worker.logLine.connect(self._on_port_log)
@@ -1012,7 +1194,7 @@ class TracertPortTestPage(QWidget):
     def _on_port_failed(self, err) -> None:
         msg = self._format_msg(err)
         self._append_log(self.port_log, msg)
-        if isinstance(err, tuple) and err[0] == "port_in_use":
+        if isinstance(err, tuple) and err[0] in {"port_in_use", "firewall_error"}:
             QMessageBox.warning(self, "", msg)
 
     def _on_port_thread_done(self) -> None:
@@ -1021,3 +1203,10 @@ class TracertPortTestPage(QWidget):
         self.port_reset_btn.setEnabled(True)
         self._set_port_inputs_enabled(True)
         self._on_port_mode_changed()
+
+    def shutdown(self) -> None:
+        worker = self._port_worker
+        if worker and worker.isRunning():
+            worker.requestInterruption()
+            worker.wait(3000)
+        self._firewall.cleanup()
