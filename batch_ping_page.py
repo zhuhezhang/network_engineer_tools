@@ -86,8 +86,7 @@ PAGE_TRANSLATIONS = {
         "status_error": "错误",
         "empty_hosts": "请先输入要 Ping 的目标地址",
         "missing_icmplib": "未安装 icmplib，请执行：pip install icmplib",
-        "permission_error": "无 ICMP 权限。macOS/Linux 请确认系统允许非特权 ICMP；"
-        "Linux 可检查 net.ipv4.ping_group_range。",
+        "permission_error": "无 ICMP 权限。macOS/Linux 请确认系统允许非特权 ICMP；Linux 可检查 net.ipv4.ping_group_range",
         "round_error": "本轮探测失败：{err}",
         "invalid_ip_range": "无效的 IP 段：{token}",
         "expand_too_many": "IP 段展开后超过 {limit} 个地址（当前约 {count}），请缩小范围",
@@ -126,8 +125,7 @@ PAGE_TRANSLATIONS = {
         "status_error": "Error",
         "empty_hosts": "Please enter target addresses to ping",
         "missing_icmplib": "icmplib is not installed. Run: pip install icmplib",
-        "permission_error": "No ICMP permission. On macOS/Linux ensure unprivileged ICMP is allowed; "
-        "on Linux check net.ipv4.ping_group_range.",
+        "permission_error": "No ICMP permission. On macOS/Linux ensure unprivileged ICMP is allowed; on Linux check net.ipv4.ping_group_range",
         "round_error": "Round failed: {err}",
         "invalid_ip_range": "Invalid IP range: {token}",
         "expand_too_many": "Expanded IP range exceeds {limit} hosts (about {count}). Please narrow it.",
@@ -217,7 +215,7 @@ class HostRoundResult:
 
 
 def _parse_octet_part(part: str) -> List[int]:
-    """解析八位组：单个值或 start-end（含端点，自动纠正起止顺序）。"""
+    """解析八位组：单个值或 start-end（含端点，自动纠正起止顺序）"""
     if "-" in part:
         left, right = part.split("-", 1)
         start = int(left)
@@ -260,7 +258,7 @@ def expand_host_token(token: str) -> List[str]:
 
 
 class PingWorker(QThread):
-    """在后台线程并发执行一轮 ICMP 探测；每台主机完成后立即上报结果。"""
+    """在后台线程并发执行一轮 ICMP 探测；每台主机完成后立即上报结果"""
 
     hostResult = Signal(object)  # HostRoundResult
     roundFinished = Signal()
@@ -366,7 +364,7 @@ class PingWorker(QThread):
 
 
 class BatchPingPage(QWidget):
-    """批量 Ping 页（PingInfoView 核心统计）。"""
+    """批量 Ping 页（PingInfoView 核心统计）"""
 
     def __init__(self, main_window=None):
         super().__init__()
@@ -485,7 +483,7 @@ class BatchPingPage(QWidget):
         self.timeout_spin.setEnabled(not running)
 
     def _parse_hosts(self) -> Tuple[List[str], Optional[str]]:
-        """解析输入主机列表；失败时返回 ([], 错误文案)。"""
+        """解析输入主机列表；失败时返回 ([], 错误文案)"""
         seen = set()
         hosts: List[str] = []
         for line in self.host_input.toPlainText().splitlines():
@@ -728,7 +726,7 @@ class BatchPingPage(QWidget):
         self.table.horizontalHeader().setStretchLastSection(True)
 
     def _equalize_column_widths(self) -> None:
-        """将所有列设为完全等宽占满表格（初始阶段不 stretch 最后一列）。"""
+        """将所有列设为完全等宽占满表格（初始阶段不 stretch 最后一列）"""
         width = self.table.viewport().width()
         n = self.table.columnCount()
         if width <= 0 or n <= 0:

@@ -39,11 +39,11 @@ from PySide6.QtWidgets import (
 )
 
 class FirewallError(RuntimeError):
-    """防火墙规则无法创建或删除。"""
+    """防火墙规则无法创建或删除"""
 
 
 class FirewallRuleManager:
-    """为一次端口测试创建唯一规则，并只清理自己创建的规则。"""
+    """为一次端口测试创建唯一规则，并只清理自己创建的规则"""
 
     _app_id = "NetworkEngineerTools"
 
@@ -253,8 +253,7 @@ PAGE_TRANSLATIONS = {
         "tracert_failed": "追踪失败：{err}",
         "tracert_resolve_fail": "域名解析失败",
         "missing_icmplib": "未安装 icmplib，请执行：pip install icmplib",
-        "permission_error": "无 ICMP 权限。macOS/Linux 请确认系统允许非特权 ICMP；"
-        "Linux 可检查 net.ipv4.ping_group_range。",
+        "permission_error": "无 ICMP 权限。macOS/Linux 请确认系统允许非特权 ICMP；Linux 可检查 net.ipv4.ping_group_range",
         "tcp_connecting": "正在连接 {host}:{port} …",
         "tcp_connected": "TCP 已连接，耗时 {ms:.1f} ms",
         "tcp_sent": "已发送 {n} 字节",
@@ -271,7 +270,7 @@ PAGE_TRANSLATIONS = {
         "udp_listen": "UDP 服务端绑定 {host}:{port}",
         "bind_error": "绑定失败：{err}",
         "firewall_opened": "已放行 {protocol} 端口 {port}",
-        "firewall_error": "防火墙规则创建失败：{err}\n请手动添加防火墙规则或直接关闭防火墙",
+        "firewall_error": "防火墙规则创建失败：{err}。\n请手动添加防火墙规则或直接关闭防火墙",
         "firewall_cleanup_error": "防火墙规则清理失败：{err}",
         "port_in_use": "端口已被占用：{host}:{port}\n请更换端口，或先停止占用该端口的程序",
         "connect_error": "连接失败：{err}",
@@ -304,7 +303,7 @@ PAGE_TRANSLATIONS = {
         "port": "Port",
         "payload": "Payload",
         "payload_placeholder": "Optional; empty = TCP reachability check or UDP probe packet",
-        "listen_hint": "This host listens as the server on the chosen port; stopping releases it. A dialog appears if the port is already in use.",
+        "listen_hint": "This host listens as the server on the chosen port; stopping releases it. A dialog appears if the port is already in use. ",
         "elevate_title": "Administrator Required",
         "elevate_text": "The port server needs administrator privileges to configure the Windows Firewall rule. Restart the program as administrator?",
         "elevate_failed": "Failed to start the elevated process. The UAC authorization may have been cancelled",
@@ -318,8 +317,7 @@ PAGE_TRANSLATIONS = {
         "tracert_failed": "Traceroute failed: {err}",
         "tracert_resolve_fail": "Name resolution failed",
         "missing_icmplib": "icmplib is not installed. Run: pip install icmplib",
-        "permission_error": "No ICMP permission. On macOS/Linux ensure unprivileged ICMP is allowed; "
-        "on Linux check net.ipv4.ping_group_range.",
+        "permission_error": "No ICMP permission. On macOS/Linux ensure unprivileged ICMP is allowed; on Linux check net.ipv4.ping_group_range",
         "tcp_connecting": "Connecting to {host}:{port} …",
         "tcp_connected": "TCP connected in {ms:.1f} ms",
         "tcp_sent": "Sent {n} bytes",
@@ -336,7 +334,7 @@ PAGE_TRANSLATIONS = {
         "udp_listen": "UDP server bound to {host}:{port}",
         "bind_error": "Bind failed: {err}",
         "firewall_opened": "Allowed {protocol} port {port}",
-        "firewall_error": "Failed to create firewall rule: {err}\nPlease add the firewall rule manually or disable the firewall",
+        "firewall_error": "Failed to create firewall rule: {err}.\nPlease add the firewall rule manually or disable the firewall",
         "firewall_cleanup_error": "Failed to remove firewall rule: {err}",
         "port_in_use": "Port already in use: {host}:{port}\nChoose another port, or stop the process using it",
         "connect_error": "Connect failed: {err}",
@@ -381,7 +379,7 @@ def _is_addr_in_use(exc: OSError) -> bool:
 
 
 def _format_hop_line(ttl: int, address: Optional[str], rtts: list) -> str:
-    """格式化为类似系统 traceroute 的一行。"""
+    """格式化为类似系统 traceroute 的一行"""
     if not address and not any(r is not None for r in rtts):
         stars = "  ".join("*" for _ in (rtts or [None, None, None]))
         return f"{ttl:2d}  {stars}"
@@ -399,7 +397,7 @@ def _format_hop_line(ttl: int, address: Optional[str], rtts: list) -> str:
 
 
 class TracertWorker(QThread):
-    """基于 icmplib 的纯 Python ICMP 路由追踪（不依赖系统 tracert/traceroute）。"""
+    """基于 icmplib 的纯 Python ICMP 路由追踪（不依赖系统 tracert/traceroute）"""
 
     lineReceived = Signal(object)
     finishedOk = Signal()
@@ -513,7 +511,7 @@ class TracertWorker(QThread):
 
 
 class PortTestWorker(QThread):
-    """TCP/UDP 客户端或服务端测试。"""
+    """TCP/UDP 客户端或服务端测试"""
 
     logLine = Signal(object)
     finishedOk = Signal()
@@ -786,7 +784,7 @@ class PortTestWorker(QThread):
 
 
 class TracertPortTestPage(QWidget):
-    """Tracert + TCP/UDP 端口测试。"""
+    """Tracert + TCP/UDP 端口测试"""
 
     def __init__(self, main_window=None):
         super().__init__()
@@ -850,7 +848,7 @@ class TracertPortTestPage(QWidget):
         return title
 
     def _make_section_box(self) -> tuple[QFrame, QVBoxLayout]:
-        """带边框分区，与 IP 地址计算页一致。"""
+        """带边框分区，与 IP 地址计算页一致"""
         box = QFrame()
         box.setObjectName("sectionBox")
         box.setStyleSheet(SECTION_STYLE)
@@ -1043,7 +1041,7 @@ class TracertPortTestPage(QWidget):
         form.setRowVisible(self.port_payload, show_payload)
         self.port_hint.setVisible(is_server)
         if is_server:
-            self.port_hint.setText(f"{self._tr('listen_hint')} {self._tr('echo_note')}")
+            self.port_hint.setText(f"{self._tr('listen_hint')}{self._tr('echo_note')}")
         else:
             self.port_hint.clear()
         # 运行中保持表单只读；结束后再恢复可编辑
@@ -1209,7 +1207,7 @@ class TracertPortTestPage(QWidget):
         return True
 
     def apply_elevated_port_config(self, config: dict) -> None:
-        """接收管理员实例的服务端参数，并在事件循环启动后自动开始测试。"""
+        """接收管理员实例的服务端参数，并在事件循环启动后自动开始测试"""
         self._elevated_server_pending = config
         QTimer.singleShot(0, self._maybe_start_elevated_server)
 

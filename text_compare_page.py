@@ -84,7 +84,7 @@ TRANSLATIONS = {
         "nav_ip_calculator": "IP地址计算",
         "nav_batch_ping": "批量ping",
         "nav_network_ip_set": "网卡IP地址设置",
-        "placeholder_page": "该功能正在开发中，敬请期待。",
+        "placeholder_page": "该功能正在开发中，敬请期待",
     },
     "en": {
         "win_title": "Network Engineer Tools",
@@ -138,7 +138,7 @@ TRANSLATIONS = {
         "nav_ip_calculator": "IP Calculator",
         "nav_batch_ping": "Batch Ping",
         "nav_network_ip_set": "NIC IP Settings",
-        "placeholder_page": "This feature is under development, please stay tuned.",
+        "placeholder_page": "This feature is under development, please stay tuned",
     },
 }
 
@@ -178,7 +178,7 @@ class ResetSplitter(QSplitter):
 
 
 class LineNumberPlainTextEdit(QPlainTextEdit):
-    """带行号的文本编辑器。"""
+    """带行号的文本编辑器"""
 
     focusReceived = Signal(object)
 
@@ -672,7 +672,7 @@ DiffSpan = Tuple[str, int, int, int, str]
 
 
 class CompareWorker(QThread):
-    """在后台线程计算行对齐与字符级差异，避免大文本卡住 UI。"""
+    """在后台线程计算行对齐与字符级差异，避免大文本卡住 UI"""
 
     finished_ok = Signal(str, str, object)  # left_text, right_text, List[DiffSpan]
     failed = Signal(str)

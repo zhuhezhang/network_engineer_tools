@@ -133,7 +133,7 @@ MAX_SIDEBAR_WIDTH = 350
 
 
 def _config_file_path():
-    """返回当前用户的数据配置文件路径。"""
+    """返回当前用户的数据配置文件路径"""
     if platform == "win32":
         base_dir = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
     elif platform == "darwin":
@@ -149,42 +149,42 @@ def _config_file_path():
 
 
 class ResetHandle(QSplitterHandle):
-    """自定义分割条句柄，支持双击重置。在 GUI 交互中，单点击分割条通常用于准备拖动，因此最合理的操作是双击分割条句柄（Handle）来重置比例。\n
+    """自定义分割条句柄，支持双击重置。在 GUI 交互中，单点击分割条通常用于准备拖动，因此最合理的操作是双击分割条句柄（Handle）来重置比例。
 
-    分割器和分割条句柄之间的关系:\n
-    简单来说，QSplitter（分割器）是整个容器的“大脑”，而 QSplitterHandle（分割条句柄）则是它伸出去的“触角”或者说是“把手”。\n
-    可以把它们的关系理解为 “框架”与“零件” 的关系：\n
+    分割器和分割条句柄之间的关系:
+    简单来说，QSplitter（分割器）是整个容器的“大脑”，而 QSplitterHandle（分割条句柄）则是它伸出去的“触角”或者说是“把手”。
+    可以把它们的关系理解为 “框架”与“零件” 的关系：
 
-    1. 形象的比喻：滑轨门\n
-    QSplitter（分割器）： 相当于整套滑轨门系统。它负责规划空间，决定门（子控件）是横着排还是竖着排，以及每扇门能开多大。\n
-    QSplitterHandle（分割条句柄）： 相当于门与门之间的那个缝隙里的拉手。你手摸到的、拽动的那个实实体就是句柄。\n
+    1. 形象的比喻：滑轨门
+    QSplitter（分割器）： 相当于整套滑轨门系统。它负责规划空间，决定门（子控件）是横着排还是竖着排，以及每扇门能开多大。
+    QSplitterHandle（分割条句柄）： 相当于门与门之间的那个缝隙里的拉手。你手摸到的、拽动的那个实实体就是句柄
 
-    2. 它们的核心关系\n
-    包含关系：谁是谁的谁？\n
-    每个 QSplitter 内部会自动管理句柄。如果你在分割器里放了 N 个按钮，它就会自动创建 N-1 个句柄插在它们中间。\n
-    句柄不能脱离分割器独立存在，它的唯一使命就是为了让用户能通过它来操作分割器。\n
-    分工合作：谁在干活？\n
-    句柄（Handle）负责感知：它专门监听鼠标的“压下”、“拖拽”和“双击”事件。\n
-    分割器（Splitter）负责计算：当句柄被拖动了 10 个像素时，它会告诉分割器：“老板，用户往左拽了 10 像素。”分割器接着就会重新计算左边控件和右边控件的宽度，并刷新显示。\n
+    2. 它们的核心关系
+    包含关系：谁是谁的谁？
+    每个 QSplitter 内部会自动管理句柄。如果你在分割器里放了 N 个按钮，它就会自动创建 N-1 个句柄插在它们中间。
+    句柄不能脱离分割器独立存在，它的唯一使命就是为了让用户能通过它来操作分割器。
+    分工合作：谁在干活？
+    句柄（Handle）负责感知：它专门监听鼠标的“压下”、“拖拽”和“双击”事件。
+    分割器（Splitter）负责计算：当句柄被拖动了 10 个像素时，它会告诉分割器：“老板，用户往左拽了 10 像素。”分割器接着就会重新计算左边控件和右边控件的宽度，并刷新显示
 
-    3. 为什么在代码里要分别重写它们？\n
-    QSplitter 本身并不会直接告诉你“用户双击了分割线”。\n
-    为什么要自定义 Handle？ 因为“双击”这个动作发生在“把手”上，而不是发生在背景板上。所以我们需要定制一个 ResetHandle 来专门捕捉这个双击信号。\n
+    3. 为什么在代码里要分别重写它们？
+    QSplitter 本身并不会直接告诉你“用户双击了分割线”。
+    为什么要自定义 Handle？ 因为“双击”这个动作发生在“把手”上，而不是发生在背景板上。所以我们需要定制一个 ResetHandle 来专门捕捉这个双击信号。
     为什么要自定义 Splitter？ 当 Handle 捕捉到双击后，它需要找人去“重置比例”。虽然 Handle 知情，但它没有权限去改动其他控件的大小。
-    它必须回头调用父类 ResetSplitter 里的 reset_layout 方法，让“大脑”来执行真正的尺寸分配。\n
+    它必须回头调用父类 ResetSplitter 里的 reset_layout 方法，让“大脑”来执行真正的尺寸分配
 
-    技术小细节\n
+    技术小细节
     在 Qt 的源码里，QSplitter 有一个虚函数叫 createHandle()。每当分割器需要一个新的分割条时，它都会调用这个函数。
-    这就是为什么我们重写 createHandle() 就能把官方默认的“死板把手”换成我们支持双击的“智能把手”的原因。"""
+    这就是为什么我们重写 createHandle() 就能把官方默认的“死板把手”换成我们支持双击的“智能把手”的原因"""
 
     def mouseDoubleClickEvent(self, event):
         """当双击分割条时，触发父级 splitter 的重置方法。
         这里也可以直接使用self.splitter().reset_layout()这一行代码就行，但是IDE会提示reset_layout方法不存在。
         这是因为IDE 看到的是：“你从一个普通的 QSplitter 里调用了一个它没有的方法！”所以它会发出警告。但因为 Python 是动态语言，
-        在程序实际运行时，这个 splitter() 返回的确实是定义的 ResetSplitter 实例，所以功能完全正常。\n
+        在程序实际运行时，这个 splitter() 返回的确实是定义的 ResetSplitter 实例，所以功能完全正常
 
         这就像是你手里拿着一个“水果篮子”（QSplitter），IDE 只知道它是篮子。你非要从篮子里拿出一个“苹果”（reset_layout），
-        IDE 怕你拿不到会尴尬，所以提醒你。通过上面的修改，你告诉 IDE：“放心，这个篮子是我定制的苹果专供篮子（ResetSplitter）。”
+        IDE 怕你拿不到会尴尬，所以提醒你。通过上面的修改，你告诉 IDE：“放心，这个篮子是我定制的苹果专供篮子（ResetSplitter）”
         """
         s = self.splitter()  # 获取 splitter 对象，使用类型检查在 ResetHandle 中显式指定类型
         if isinstance(s, ResetSplitter):  # 告诉 IDE：虽然官方说这是 QSplitter，但我敢保证它是 ResetSplitter才不会有警告
@@ -199,12 +199,11 @@ class ResetSplitter(QSplitter):
         self.weights = weights if weights else [1, 1]  # 存储默认权重比例，例如 [1, 1] 或 [1, 2]
 
     def createHandle(self):
-        """覆盖此方法以使用自定义句柄。\n
-        句柄劫持：通过 createHandle 替换了原生的分割线对象，这是 Qt 中深度定制 QSplitter 的标准做法"""
+        """覆盖此方法以使用自定义句柄。句柄劫持：通过 createHandle 替换了原生的分割线对象，这是 Qt 中深度定制 QSplitter 的标准做法"""
         return ResetHandle(self.orientation(), self)
 
     def reset_layout(self):
-        """根据初始权重重新计算各部分尺寸。\n
+        """根据初始权重重新计算各部分尺寸。
         比例自适应：reset_layout 方法会获取当前窗口的总像素高度/宽度，
         并根据设置的 weights（如 1:2）动态计算像素值，确保无论窗口多大都能完美恢复比例"""
         total_size = sum(self.sizes())
@@ -486,7 +485,7 @@ class NetworkEngineerTools(QMainWindow):
                 scaled_hint_h = max(16, int(base_hint_h * target_scale))
                 # SpinBox/ComboBox 垂直策略多为 Fixed，需固定高度；
                 # macOS 原生 QComboBox 即使 fixedHeight 也只放大外框、不拉高绘制，
-                # 缩放时切换 Fusion 才能让可视高度跟随比例。
+                # 缩放时切换 Fusion 才能让可视高度跟随比例
                 if isinstance(widget, QComboBox):
                     self._apply_combo_zoom_height(widget, scaled_hint_h, target_scale)
                 elif isinstance(widget, QAbstractSpinBox):
@@ -503,7 +502,7 @@ class NetworkEngineerTools(QMainWindow):
         self.global_zoom = target_scale
 
     def _apply_combo_zoom_height(self, combo: QComboBox, scaled_hint_h: int, target_scale: float):
-        """按缩放比例拉高下拉框。macOS 原生样式会忽略高度，需临时切到 Fusion。"""
+        """按缩放比例拉高下拉框。macOS 原生样式会忽略高度，需临时切到 Fusion"""
         use_fusion = platform == "darwin" and abs(target_scale - 1.0) > 0.01
         using_fusion = getattr(combo, "_network_zoom_using_fusion", False)
 
@@ -657,7 +656,7 @@ class NetworkEngineerTools(QMainWindow):
 
 
 def relaunch_as_admin(arguments):
-    """通过 UAC 重新启动当前程序，并返回是否成功提交了提权请求。"""
+    """通过 UAC 重新启动当前程序，并返回是否成功提交了提权请求"""
     if platform != "win32":
         return False
     try:

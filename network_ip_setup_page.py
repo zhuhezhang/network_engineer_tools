@@ -95,6 +95,7 @@ PAGE_TRANSLATIONS = {
         "elevate_title": "需要管理员权限",
         "elevate_text": "修改网络配置需要管理员权限。是否以管理员身份重新启动程序？",
         "elevate_failed": "未能启动管理员进程，可能已取消 UAC 授权",
+        "err_auth_cancelled": "已取消授权，未修改网络配置",
         "hint_applying": "正在应用配置...",
         "confirm_title": "确认修改",
         "confirm_text": "即将修改网卡「{name}」的配置：\n\n{summary}\n\n应用过程中网络可能短暂中断，是否继续？",
@@ -154,6 +155,7 @@ PAGE_TRANSLATIONS = {
         "elevate_title": "Administrator Required",
         "elevate_text": "Changing network settings requires administrator privileges. Restart the program as administrator?",
         "elevate_failed": "Failed to start the elevated process. The UAC authorization may have been cancelled",
+        "err_auth_cancelled": "Authorization cancelled; network settings were not changed",
         "hint_applying": "Applying configuration...",
         "confirm_title": "Confirm Changes",
         "confirm_text": "About to change the configuration of \"{name}\":\n\n{summary}\n\nThe network may briefly drop during the change. Continue?",
@@ -395,7 +397,7 @@ class NetworkIpSetupPage(QWidget):
 
     @staticmethod
     def _make_section_box() -> tuple[QFrame, QVBoxLayout]:
-        """带边框分区，与 IP 地址计算页一致。"""
+        """带边框分区，与 IP 地址计算页一致"""
         box = QFrame()
         box.setObjectName("sectionBox")
         box.setStyleSheet(SECTION_STYLE)
@@ -538,6 +540,8 @@ class NetworkIpSetupPage(QWidget):
             self.hint_label.setText(tr("hint_error").format(err=self._last_error))
         elif self._state == "loading":
             self.hint_label.setText(tr("hint_loading"))
+        elif self._state == "applying":
+            self.hint_label.setText(tr("hint_applying"))
         else:
             self.hint_label.setText(tr("hint_select"))
 
@@ -879,7 +883,7 @@ class NetworkIpSetupPage(QWidget):
                 elif low.startswith("dhcp configuration"):
                     ip_mode = "dhcp"
                 elif low.startswith("manually using dhcp"):
-                    # macOS 表示 IP 地址是手动指定的，仅其余网络参数使用 DHCP。
+                    # macOS 表示 IP 地址是手动指定的，仅其余网络参数使用 DHCP
                     ip_mode = "static"
                 elif low.startswith("router:"):
                     gateway = text.split(":", 1)[1].strip()
@@ -979,7 +983,7 @@ class NetworkIpSetupPage(QWidget):
             default=0,
         )
         if popup_width:
-            # 下拉框在异步加载前已经确定了宽度，需要按完整网卡名称重新设置控件和弹出列表宽度。
+            # 下拉框在异步加载前已经确定了宽度，需要按完整网卡名称重新设置控件和弹出列表宽度
             combo_width = popup_width + 32
             self.interface_combo.setMinimumWidth(combo_width)
             interface_view.setMinimumWidth(combo_width)
@@ -1071,6 +1075,27 @@ class NetworkIpSetupPage(QWidget):
     def _show_error(self, key: str, **params) -> None:
         QMessageBox.warning(self, "", self._tr(key).format(**params))
 
+    def _restore_after_apply(self) -> None:
+        """应用失败或取消后恢复按钮与底部提示"""
+        self.apply_btn.setEnabled(True)
+        self._state = "loaded"
+        if self.interface_combo.currentData():
+            self.hint_label.setText(self._tr("hint_loaded"))
+        else:
+            self.hint_label.setText(self._tr("hint_select"))
+
+    @staticmethod
+    def _is_auth_cancelled(proc, output: str = "") -> bool:
+        """识别 macOS 权限对话框 / Linux pkexec 被用户取消"""
+        text = (output or "").lower()
+        # osascript 取消：stderr 含 User canceled. (-128) 或本地化「用户已取消」
+        markers = ("user canceled", "user cancelled", "(-128)", "用户已取消")
+        if any(marker in text for marker in markers):
+            return True
+        # AppleScript 取消时常为 -128；pkexec 拒绝/关闭授权对话框多为 126
+        code = getattr(proc, "returncode", None)
+        return code in (-128, 126)
+
     @staticmethod
     def _normalize_static_ip(ip: str, mask: str, gateway: str):
         ip = (ip or "").strip()
@@ -1131,7 +1156,7 @@ class NetworkIpSetupPage(QWidget):
         return self._normalize_static_dns(self.cfg_dns_edit.text())
 
     def _validate_elevated_config(self, config: dict) -> dict:
-        """提权重启后再次校验待写入配置，失败则中止。"""
+        """提权重启后再次校验待写入配置，失败则中止"""
         if not isinstance(config, dict):
             raise ConfigError("err_elevated_mode")
         name = str(config.get("name") or "").strip()
@@ -1220,24 +1245,26 @@ class NetworkIpSetupPage(QWidget):
                 self._elevate_windows(config)
                 return
             proc = self._write_system_config(config)
-        except PermissionError as exc:
+        except PermissionError:
+            self._restore_after_apply()
             self._show_error("err_root_required")
-            self.apply_btn.setEnabled(True)
-            self._state = "loaded"
             return
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            self._restore_after_apply()
             self._show_error("err_write", code="-", output=str(exc))
-            self.apply_btn.setEnabled(True)
-            self._state = "loaded"
+            return
+
+        if proc.returncode != 0:
+            output = self._decode_console(proc.stdout) or self._decode_console(proc.stderr)
+            self._restore_after_apply()
+            if self._is_auth_cancelled(proc, output):
+                self._show_error("err_auth_cancelled")
+            else:
+                self._show_error("err_write", code=proc.returncode, output=output or "-")
             return
 
         self.apply_btn.setEnabled(True)
         self._state = "loaded"
-        if proc.returncode != 0:
-            output = self._decode_console(proc.stdout) or self._decode_console(proc.stderr)
-            self._show_error("err_write", code=proc.returncode, output=output or "-")
-            return
-
         QMessageBox.information(
             self, self._tr("success_title"), self._tr("success_text").format(name=item["name"])
         )
@@ -1275,9 +1302,7 @@ class NetworkIpSetupPage(QWidget):
             QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
-            self.apply_btn.setEnabled(True)
-            self._state = "loaded"
-            self.hint_label.setText(self._tr("hint_loaded"))
+            self._restore_after_apply()
             return
 
         payload = base64.urlsafe_b64encode(
@@ -1285,10 +1310,8 @@ class NetworkIpSetupPage(QWidget):
         ).decode("ascii")
         launched = self._relaunch_as_admin(["--page", "network_ip", "--elevated-config", payload])
         if not launched:
+            self._restore_after_apply()
             self._show_error("elevate_failed")
-            self.apply_btn.setEnabled(True)
-            self._state = "loaded"
-            self.hint_label.setText(self._tr("hint_loaded"))
             return
         QApplication.instance().quit()
 
@@ -1318,7 +1341,7 @@ class NetworkIpSetupPage(QWidget):
             return False
 
     def apply_elevated_config(self, config):
-        """由重新启动后的管理员实例调用：记录待写入配置，界面加载完成后自动执行。"""
+        """由重新启动后的管理员实例调用：记录待写入配置，界面加载完成后自动执行"""
         self._elevated_pending = config
 
     def _maybe_apply_pending(self):
@@ -1393,7 +1416,11 @@ class NetworkIpSetupPage(QWidget):
             QTimer.singleShot(1500, lambda: self._load_interfaces())
         else:
             output = self._decode_console(proc.stdout) or self._decode_console(proc.stderr)
-            self._show_error("err_write", code=proc.returncode, output=output or "-")
+            self._restore_after_apply()
+            if self._is_auth_cancelled(proc, output):
+                self._show_error("err_auth_cancelled")
+            else:
+                self._show_error("err_write", code=proc.returncode, output=output or "-")
 
 
     def _write_linux_config(self, config):

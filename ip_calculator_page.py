@@ -588,7 +588,7 @@ class ResultBox(QFrame):
         self.updateGeometry()
 
     def _heading_text(self, heading) -> str:
-        """heading 可为纯文本，或 (translation_key, format_kwargs)。"""
+        """heading 可为纯文本，或 (translation_key, format_kwargs)"""
         if isinstance(heading, tuple) and len(heading) == 2 and isinstance(heading[0], str):
             key, params = heading
             return self._tr(key).format(**(params or {}))
