@@ -700,6 +700,18 @@ def _elevated_config_from_args():
         return None
 
 
+def _elevated_port_config_from_args():
+    payload = _arg_value("--elevated-port-config")
+    if not payload:
+        return None
+    try:
+        import base64
+
+        return json.loads(base64.urlsafe_b64decode(payload).decode("utf-8"))
+    except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+
 if __name__ == "__main__":
     if "--version" in argv or "-V" in argv:
         print(f"network_engineer_tools {APP_VERSION}")
@@ -709,9 +721,14 @@ if __name__ == "__main__":
     window = NetworkEngineerTools()
     if _arg_value("--page") == "network_ip":
         window._on_nav_button_clicked("nav_network_ip_set")
+    elif _arg_value("--page") == "tracert_port":
+        window._on_nav_button_clicked("nav_tracert_port")
     elevated_config = _elevated_config_from_args()
     if elevated_config:
         window.network_page.apply_elevated_config(elevated_config)
+    elevated_port_config = _elevated_port_config_from_args()
+    if elevated_port_config:
+        window.tracert_port_page.apply_elevated_port_config(elevated_port_config)
     window.show()
     exit(app.exec())
 

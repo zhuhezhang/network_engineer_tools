@@ -1,6 +1,7 @@
 """Tracert 与端口测试页：纯 Python 路由追踪 + TCP/UDP 客户端/服务端测试"""
 from __future__ import annotations
 
+import base64
 import errno
 import json
 import os
@@ -16,9 +17,10 @@ from pathlib import Path
 from sys import platform
 from typing import Optional
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QFont, QTextCursor
 from PySide6.QtWidgets import (
+    QApplication,
     QWidget,
     QVBoxLayout,
     QHBoxLayout,
@@ -238,6 +240,9 @@ PAGE_TRANSLATIONS = {
         "payload": "发送内容",
         "payload_placeholder": "可选；留空则仅探测连通性（TCP）或发送探测包（UDP）",
         "listen_hint": "本机作为服务端监听指定端口；停止后释放端口。端口已被占用时会弹窗提示。",
+        "elevate_title": "需要管理员权限",
+        "elevate_text": "端口服务端需要管理员权限来配置 Windows 防火墙规则。是否以管理员身份重新启动程序？",
+        "elevate_failed": "未能启动管理员进程，可能已取消 UAC 授权",
         "empty_target": "请输入目标主机",
         "empty_host": "请输入目标主机地址",
         "invalid_port": "端口需在 1–65535 之间",
@@ -300,6 +305,9 @@ PAGE_TRANSLATIONS = {
         "payload": "Payload",
         "payload_placeholder": "Optional; empty = TCP reachability check or UDP probe packet",
         "listen_hint": "This host listens as the server on the chosen port; stopping releases it. A dialog appears if the port is already in use.",
+        "elevate_title": "Administrator Required",
+        "elevate_text": "The port server needs administrator privileges to configure the Windows Firewall rule. Restart the program as administrator?",
+        "elevate_failed": "Failed to start the elevated process. The UAC authorization may have been cancelled",
         "empty_target": "Please enter a target host",
         "empty_host": "Please enter a target host address",
         "invalid_port": "Port must be between 1 and 65535",
@@ -786,6 +794,7 @@ class TracertPortTestPage(QWidget):
         self._tracert_worker: Optional[TracertWorker] = None
         self._port_worker: Optional[PortTestWorker] = None
         self._firewall = FirewallRuleManager()
+        self._elevated_server_pending = None
         self._init_ui()
         self.retranslate_ui()
 
@@ -1136,6 +1145,91 @@ class TracertPortTestPage(QWidget):
         self.port_timeout.setEnabled(enabled)
         self.port_payload.setEnabled(enabled)
 
+    @staticmethod
+    def _is_windows_admin() -> bool:
+        if platform != "win32":
+            return True
+        try:
+            import ctypes
+
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except (AttributeError, OSError):
+            return False
+
+    @staticmethod
+    def _relaunch_as_admin(arguments: list[str]) -> bool:
+        if platform != "win32":
+            return False
+        try:
+            import ctypes
+            import sys
+
+            if getattr(sys, "frozen", False):
+                file_name = sys.executable
+                parameters = subprocess.list2cmdline(list(arguments))
+            else:
+                file_name = sys.executable
+                script = os.path.abspath(sys.argv[0])
+                parameters = subprocess.list2cmdline([script, *arguments])
+            result = ctypes.windll.shell32.ShellExecuteW(
+                None, "runas", file_name, parameters, os.path.dirname(file_name), 1
+            )
+            return result > 32
+        except (OSError, AttributeError):
+            return False
+
+    def _elevate_server(self, config: dict) -> bool:
+        answer = QMessageBox.question(
+            self,
+            self._tr("elevate_title"),
+            self._tr("elevate_text"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+
+        payload = base64.urlsafe_b64encode(
+            json.dumps(config, ensure_ascii=True).encode("utf-8")
+        ).decode("ascii")
+        arguments = ["--page", "tracert_port", "--elevated-port-config", payload]
+        main_module = __import__("sys").modules.get("main")
+        relaunch = getattr(main_module, "relaunch_as_admin", None)
+        if relaunch:
+            try:
+                launched = bool(relaunch(arguments))
+            except (OSError, AttributeError):
+                launched = False
+        else:
+            launched = self._relaunch_as_admin(arguments)
+        if not launched:
+            QMessageBox.warning(self, self._tr("elevate_title"), self._tr("elevate_failed"))
+            return False
+        QApplication.instance().quit()
+        return True
+
+    def apply_elevated_port_config(self, config: dict) -> None:
+        """接收管理员实例的服务端参数，并在事件循环启动后自动开始测试。"""
+        self._elevated_server_pending = config
+        QTimer.singleShot(0, self._maybe_start_elevated_server)
+
+    def _maybe_start_elevated_server(self) -> None:
+        config = self._elevated_server_pending
+        self._elevated_server_pending = None
+        if not isinstance(config, dict):
+            return
+        if config.get("role") != "server":
+            return
+        server_index = self.port_mode.findData("server")
+        if server_index >= 0:
+            self.port_mode.setCurrentIndex(server_index)
+        protocol_index = self.port_proto.findData(config.get("protocol"))
+        self.port_proto.setCurrentIndex(protocol_index if protocol_index >= 0 else 0)
+        self.port_port.setValue(max(1, min(65535, int(config.get("port", 8080)))))
+        self.port_timeout.setValue(max(0.5, min(30.0, float(config.get("timeout", 3.0)))))
+        self.port_payload.setText(str(config.get("payload", "")))
+        self._on_port_start()
+
     def _on_port_start(self) -> None:
         if self._port_worker and self._port_worker.isRunning():
             return
@@ -1153,6 +1247,17 @@ class TracertPortTestPage(QWidget):
             return
         if not (1 <= port <= 65535):
             QMessageBox.warning(self, "", self._tr("invalid_port"))
+            return
+
+        if role == "server" and platform == "win32" and not self._is_windows_admin():
+            config = {
+                "role": role,
+                "protocol": protocol,
+                "port": port,
+                "timeout": timeout,
+                "payload": payload_text,
+            }
+            self._elevate_server(config)
             return
 
         self.port_start_btn.setEnabled(False)

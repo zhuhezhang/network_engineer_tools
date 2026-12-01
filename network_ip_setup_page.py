@@ -93,7 +93,7 @@ PAGE_TRANSLATIONS = {
         "err_elevated_iface": "提权后未找到目标网卡「{name}」，已取消写入",
         "err_elevated_mode": "提权后配置模式无效，已取消写入",
         "elevate_title": "需要管理员权限",
-        "elevate_text": "修改网络配置需要管理员权限。是否以管理员身份重新启动程序（将弹出 UAC 提示）？",
+        "elevate_text": "修改网络配置需要管理员权限。是否以管理员身份重新启动程序？",
         "elevate_failed": "未能启动管理员进程，可能已取消 UAC 授权",
         "hint_applying": "正在应用配置...",
         "confirm_title": "确认修改",
@@ -152,7 +152,7 @@ PAGE_TRANSLATIONS = {
         "err_elevated_iface": "Target interface \"{name}\" was not found after elevation; write aborted",
         "err_elevated_mode": "Invalid configuration mode after elevation; write aborted",
         "elevate_title": "Administrator Required",
-        "elevate_text": "Changing network settings requires administrator privileges. Restart the program as administrator (a UAC prompt will appear)?",
+        "elevate_text": "Changing network settings requires administrator privileges. Restart the program as administrator?",
         "elevate_failed": "Failed to start the elevated process. The UAC authorization may have been cancelled",
         "hint_applying": "Applying configuration...",
         "confirm_title": "Confirm Changes",
@@ -1277,6 +1277,7 @@ class NetworkIpSetupPage(QWidget):
         if answer != QMessageBox.StandardButton.Yes:
             self.apply_btn.setEnabled(True)
             self._state = "loaded"
+            self.hint_label.setText(self._tr("hint_loaded"))
             return
 
         payload = base64.urlsafe_b64encode(
@@ -1287,6 +1288,7 @@ class NetworkIpSetupPage(QWidget):
             self._show_error("elevate_failed")
             self.apply_btn.setEnabled(True)
             self._state = "loaded"
+            self.hint_label.setText(self._tr("hint_loaded"))
             return
         QApplication.instance().quit()
 
