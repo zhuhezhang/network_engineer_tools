@@ -6,6 +6,7 @@ import errno
 import json
 import os
 import platform as host_platform
+import shlex
 import shutil
 import socket
 import subprocess
@@ -40,6 +41,10 @@ from PySide6.QtWidgets import (
 
 class FirewallError(RuntimeError):
     """防火墙规则无法创建或删除"""
+
+    def __init__(self, message: str = "", *, cancelled: bool = False):
+        super().__init__(message)
+        self.cancelled = cancelled
 
 
 class FirewallRuleManager:
@@ -136,17 +141,54 @@ class FirewallRuleManager:
             return
         raise FirewallError("未找到 ufw、firewall-cmd 或 nft，无法管理 Linux 防火墙")
 
+    @staticmethod
+    def _is_auth_cancelled(returncode: Optional[int], output: str = "") -> bool:
+        """识别 macOS 权限对话框 / Linux pkexec 被用户取消"""
+        text = (output or "").lower()
+        markers = ("user canceled", "user cancelled", "(-128)", "用户已取消")
+        if any(marker in text for marker in markers):
+            return True
+        return returncode in (-128, 126)
+
     def _run_privileged(self, command: list[str], input_text: Optional[str] = None) -> None:
-        if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0:
+        needs_root = os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0
+        run_input = input_text
+        if needs_root and self._system == "Darwin":
+            # 与网卡 IP 配置一致：通过 osascript 弹出系统管理员授权对话框
+            if input_text is not None:
+                shell = (
+                    f"printf %s {shlex.quote(input_text)} | "
+                    + " ".join(shlex.quote(arg) for arg in command)
+                )
+            else:
+                shell = " ".join(shlex.quote(arg) for arg in command)
+            escaped = shell.replace("\\", "\\\\").replace('"', '\\"')
+            command = [
+                "osascript",
+                "-e",
+                f'do shell script "{escaped}" with administrator privileges',
+            ]
+            run_input = None
+        elif needs_root:
             if not shutil.which("pkexec"):
                 raise FirewallError("需要 root 权限，且系统未安装 pkexec")
             command = ["pkexec", *command]
         try:
-            result = subprocess.run(command, input=input_text, text=True, capture_output=True, check=False, timeout=20)
+            result = subprocess.run(
+                command,
+                input=run_input,
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=120 if self._system == "Darwin" else 20,
+            )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise FirewallError(str(exc)) from exc
         if result.returncode != 0:
-            raise FirewallError((result.stderr or result.stdout or "命令执行失败").strip())
+            output = (result.stderr or result.stdout or "命令执行失败").strip()
+            if self._is_auth_cancelled(result.returncode, output):
+                raise FirewallError(output or "authorization cancelled", cancelled=True)
+            raise FirewallError(output)
 
     def _save_registry(self) -> None:
         try:
@@ -239,7 +281,7 @@ PAGE_TRANSLATIONS = {
         "port": "端口",
         "payload": "发送内容",
         "payload_placeholder": "可选；留空则仅探测连通性（TCP）或发送探测包（UDP）",
-        "listen_hint": "本机作为服务端监听指定端口；停止后释放端口。端口已被占用时会弹窗提示。",
+        "listen_hint": "本机作为服务端监听指定端口，停止后释放端口。端口已被占用时会弹窗提示。",
         "elevate_title": "需要管理员权限",
         "elevate_text": "端口服务端需要管理员权限来配置 Windows 防火墙规则。是否以管理员身份重新启动程序？",
         "elevate_failed": "未能启动管理员进程，可能已取消 UAC 授权",
@@ -271,6 +313,7 @@ PAGE_TRANSLATIONS = {
         "bind_error": "绑定失败：{err}",
         "firewall_opened": "已放行 {protocol} 端口 {port}",
         "firewall_error": "防火墙规则创建失败：{err}。\n请手动添加防火墙规则或直接关闭防火墙",
+        "firewall_auth_cancelled": "已取消授权，未添加防火墙规则。\n服务端仍会启动；如需外网访问请手动放行端口或关闭防火墙",
         "firewall_cleanup_error": "防火墙规则清理失败：{err}",
         "port_in_use": "端口已被占用：{host}:{port}\n请更换端口，或先停止占用该端口的程序",
         "connect_error": "连接失败：{err}",
@@ -303,7 +346,7 @@ PAGE_TRANSLATIONS = {
         "port": "Port",
         "payload": "Payload",
         "payload_placeholder": "Optional; empty = TCP reachability check or UDP probe packet",
-        "listen_hint": "This host listens as the server on the chosen port; stopping releases it. A dialog appears if the port is already in use. ",
+        "listen_hint": "This host listens as the server on the chosen port, stopping releases it. A dialog appears if the port is already in use. ",
         "elevate_title": "Administrator Required",
         "elevate_text": "The port server needs administrator privileges to configure the Windows Firewall rule. Restart the program as administrator?",
         "elevate_failed": "Failed to start the elevated process. The UAC authorization may have been cancelled",
@@ -335,6 +378,7 @@ PAGE_TRANSLATIONS = {
         "bind_error": "Bind failed: {err}",
         "firewall_opened": "Allowed {protocol} port {port}",
         "firewall_error": "Failed to create firewall rule: {err}.\nPlease add the firewall rule manually or disable the firewall",
+        "firewall_auth_cancelled": "Authorization cancelled; firewall rule was not added.\nThe server will still start; open the port manually or disable the firewall for external access",
         "firewall_cleanup_error": "Failed to remove firewall rule: {err}",
         "port_in_use": "Port already in use: {host}:{port}\nChoose another port, or stop the process using it",
         "connect_error": "Connect failed: {err}",
@@ -675,7 +719,10 @@ class PortTestWorker(QThread):
             self.logLine.emit(("firewall_opened", {"protocol": self.protocol, "port": self.port}))
             return True
         except FirewallError as exc:
-            self.failed.emit(("firewall_error", {"err": str(exc)}))
+            if exc.cancelled:
+                self.failed.emit("firewall_auth_cancelled")
+            else:
+                self.failed.emit(("firewall_error", {"err": str(exc)}))
             return True
 
     def _run_tcp_server(self) -> None:
@@ -1297,7 +1344,8 @@ class TracertPortTestPage(QWidget):
     def _on_port_failed(self, err) -> None:
         msg = self._format_msg(err)
         self._append_log(self.port_log, msg)
-        if isinstance(err, tuple) and err[0] in {"port_in_use", "firewall_error"}:
+        key = err[0] if isinstance(err, tuple) else err
+        if key in {"port_in_use", "firewall_error", "firewall_auth_cancelled"}:
             QMessageBox.warning(self, "", msg)
 
     def _on_port_thread_done(self) -> None:

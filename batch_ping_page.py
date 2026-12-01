@@ -54,8 +54,7 @@ except ImportError:  # pragma: no cover
 PAGE_TRANSLATIONS = {
     "zh": {
         "host_placeholder": (
-            "每行一个 IP / 域名 / IP 段\n"
-            "例如：\n"
+            "每行一个 IP / 域名 / IP 段，例如：\n"
             "8.8.8.8\n"
             "www.baidu.com\n"
             "192.168.1.1-254\n"
@@ -93,8 +92,7 @@ PAGE_TRANSLATIONS = {
     },
     "en": {
         "host_placeholder": (
-            "One IP / hostname / IP range per line\n"
-            "Example:\n"
+            "One IP / hostname / IP range per line, for example:\n"
             "8.8.8.8\n"
             "www.baidu.com\n"
             "192.168.1.1-254\n"
