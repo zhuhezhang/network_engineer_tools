@@ -46,9 +46,9 @@ from PySide6.QtWidgets import (
 )
 from text_compare_page import TextComparePage
 from ip_calculator_page import IpCalculatorPage
-from batch_ping_page import BatchPingPage
+from batch_ping_page import BatchPingPage, run_privileged_ping_helper
 from network_ip_setup_page import NetworkIpSetupPage
-from tracert_port_test_page import TracertPortTestPage
+from tracert_port_test_page import TracertPortTestPage, run_privileged_tracert_helper
 from app_version import APP_VERSION
 
 # --- 语言配置字典 ---
@@ -687,6 +687,19 @@ def _arg_value(marker):
     return argv[index + 1]
 
 
+def _icmp_helper_from_args():
+    encoded = _arg_value("--icmp-helper")
+    if encoded is None:
+        return False, None
+    try:
+        import base64
+
+        payload = json.loads(base64.urlsafe_b64decode(encoded).decode("utf-8"))
+    except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
+        return True, None
+    return True, payload if isinstance(payload, dict) else None
+
+
 def _elevated_config_from_args():
     payload = _arg_value("--elevated-config")
     if not payload:
@@ -715,6 +728,17 @@ if __name__ == "__main__":
     if "--version" in argv or "-V" in argv:
         print(f"network_engineer_tools {APP_VERSION}")
         exit(0)
+
+    helper_requested, helper_payload = _icmp_helper_from_args()
+    if helper_requested:
+        if not helper_payload:
+            exit(2)
+        helper_mode = helper_payload.get("mode")
+        if helper_mode == "ping":
+            exit(run_privileged_ping_helper(helper_payload))
+        if helper_mode == "tracert":
+            exit(run_privileged_tracert_helper(helper_payload))
+        exit(2)
 
     app = QApplication(argv)
     window = NetworkEngineerTools()

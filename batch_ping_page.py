@@ -1,9 +1,17 @@
 """批量 Ping 页：PingInfoView 风格的表格实时统计"""
 from __future__ import annotations
 
+import asyncio
+import base64
+import json
+import math
+import os
 import itertools
 import re
-from dataclasses import dataclass
+import shutil
+import subprocess
+import sys
+from dataclasses import asdict, dataclass
 from typing import Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
@@ -37,13 +45,11 @@ _IP_RANGE_TOKEN_RE = re.compile(
 )
 
 try:
-    import asyncio
     from icmplib import async_ping
     from icmplib.exceptions import NameLookupError, SocketPermissionError, ICMPLibError
 
     _ICMPLIB_AVAILABLE = True
 except ImportError:  # pragma: no cover
-    asyncio = None
     async_ping = None
     NameLookupError = Exception
     SocketPermissionError = Exception
@@ -85,7 +91,9 @@ PAGE_TRANSLATIONS = {
         "status_error": "错误",
         "empty_hosts": "请先输入要 Ping 的目标地址",
         "missing_icmplib": "未安装 icmplib，请执行：pip install icmplib",
-        "permission_error": "无 ICMP 权限。macOS/Linux 请确认系统允许非特权 ICMP；Linux 可检查 net.ipv4.ping_group_range",
+        "permission_error": "无法创建 ICMP 套接字（已尝试非特权和特权模式）。请检查 root/CAP_NET_RAW 权限；Linux 还可检查 net.ipv4.ping_group_range",
+        "pkexec_not_found": "系统未安装 pkexec，无法请求 ICMP 管理员授权",
+        "authorization_cancelled": "已取消 ICMP 管理员授权",
         "round_error": "本轮探测失败：{err}",
         "invalid_ip_range": "无效的 IP 段：{token}",
         "expand_too_many": "IP 段展开后超过 {limit} 个地址（当前约 {count}），请缩小范围",
@@ -123,7 +131,9 @@ PAGE_TRANSLATIONS = {
         "status_error": "Error",
         "empty_hosts": "Please enter target addresses to ping",
         "missing_icmplib": "icmplib is not installed. Run: pip install icmplib",
-        "permission_error": "No ICMP permission. On macOS/Linux ensure unprivileged ICMP is allowed; on Linux check net.ipv4.ping_group_range",
+        "permission_error": "Unable to create an ICMP socket after trying unprivileged and privileged modes. Check root/CAP_NET_RAW permissions; on Linux also check net.ipv4.ping_group_range",
+        "pkexec_not_found": "pkexec is not installed, so ICMP administrator authorization cannot be requested",
+        "authorization_cancelled": "ICMP administrator authorization was cancelled",
         "round_error": "Round failed: {err}",
         "invalid_ip_range": "Invalid IP range: {token}",
         "expand_too_many": "Expanded IP range exceeds {limit} hosts (about {count}). Please narrow it.",
@@ -212,6 +222,104 @@ class HostRoundResult:
     error: str = ""
 
 
+_LINUX_PING_RTT_RE = re.compile(r"\btime[=<]?\s*([0-9.]+)\s*ms", re.IGNORECASE)
+_LINUX_PING_ADDRESS_RE = re.compile(r"^PING\s+.*?\(([^()]+)\)", re.MULTILINE)
+_LINUX_PING_RESOLVE_ERRORS = (
+    "name or service not known",
+    "temporary failure in name resolution",
+    "unknown host",
+    "bad address",
+)
+
+
+def _linux_ping_result(host: str, returncode: int, output: str) -> HostRoundResult:
+    address_match = _LINUX_PING_ADDRESS_RE.search(output)
+    address = address_match.group(1).strip() if address_match else ""
+    if any(marker in output.lower() for marker in _LINUX_PING_RESOLVE_ERRORS):
+        return HostRoundResult(
+            host=host, ip=address, resolve_failed=True, error="resolve_fail"
+        )
+    rtt_match = _LINUX_PING_RTT_RE.search(output)
+    rtt = float(rtt_match.group(1)) if rtt_match else None
+    if returncode in (0, 1):
+        return HostRoundResult(
+            host=host,
+            ip=address,
+            alive=returncode == 0,
+            rtt=rtt,
+        )
+    return HostRoundResult(host=host, ip=address, error=output.strip() or f"ping exited with {returncode}")
+
+
+def _icmp_helper_command(payload: dict) -> List[str]:
+    encoded = base64.urlsafe_b64encode(
+        json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    ).decode("ascii")
+    if getattr(sys, "frozen", False):
+        command = [sys.executable]
+    else:
+        command = [sys.executable, os.path.abspath(sys.argv[0])]
+    return [*command, "--icmp-helper", encoded]
+
+
+def run_privileged_ping_helper(payload: dict) -> int:
+    """由 pkexec 启动的批量 Ping 子进程入口。"""
+    if not _ICMPLIB_AVAILABLE:
+        print(json.dumps({"fatal": "missing_icmplib"}), flush=True)
+        return 2
+
+    hosts = [str(host) for host in payload.get("hosts", [])]
+    timeout = max(0.1, float(payload.get("timeout", 2.0)))
+    concurrent = max(1, int(payload.get("concurrent", 50)))
+
+    async def probe_all() -> List[HostRoundResult]:
+        semaphore = asyncio.Semaphore(min(concurrent, max(1, len(hosts))))
+
+        async def probe(host: str) -> HostRoundResult:
+            async with semaphore:
+                try:
+                    host_obj = await async_ping(
+                        host,
+                        count=1,
+                        interval=0.2,
+                        timeout=timeout,
+                        privileged=True,
+                    )
+                    rtt = None
+                    if host_obj.rtts:
+                        rtt = float(host_obj.rtts[-1])
+                    elif host_obj.is_alive and host_obj.avg_rtt is not None:
+                        rtt = float(host_obj.avg_rtt)
+                    return HostRoundResult(
+                        host=host,
+                        ip=str(host_obj.address or ""),
+                        alive=bool(host_obj.is_alive),
+                        rtt=rtt,
+                    )
+                except NameLookupError:
+                    return HostRoundResult(
+                        host=host, resolve_failed=True, error="resolve_fail"
+                    )
+
+        return await asyncio.gather(*(probe(host) for host in hosts))
+
+    try:
+        results = asyncio.run(probe_all())
+    except SocketPermissionError:
+        print(json.dumps({"fatal": "permission_error"}), flush=True)
+        return 3
+    except Exception as exc:
+        print(json.dumps({"fatal": str(exc)}), flush=True)
+        return 4
+
+    for result in results:
+        print(
+            json.dumps({"result": asdict(result)}, ensure_ascii=False),
+            flush=True,
+        )
+    return 0
+
+
 def _parse_octet_part(part: str) -> List[int]:
     """解析八位组：单个值或 start-end（含端点，自动纠正起止顺序）"""
     if "-" in part:
@@ -273,13 +381,44 @@ class PingWorker(QThread):
         self.hosts = list(hosts)
         self.timeout = timeout
         self.concurrent = max(1, int(concurrent))
+        self._process = None
+        self._async_processes = set()
+
+    def requestInterruption(self) -> None:
+        super().requestInterruption()
+        process = self._process
+        if process is not None:
+            try:
+                process.terminate()
+            except OSError:
+                pass
+        for async_process in list(self._async_processes):
+            try:
+                async_process.terminate()
+            except (ProcessLookupError, OSError):
+                pass
 
     def run(self) -> None:
-        if not _ICMPLIB_AVAILABLE:
-            self.roundFailed.emit("missing_icmplib")
-            return
         try:
-            asyncio.run(self._async_round())
+            if sys.platform.startswith("linux"):
+                ping_command = shutil.which("ping")
+                if ping_command:
+                    asyncio.run(self._async_linux_command_round(ping_command))
+                elif hasattr(os, "geteuid") and os.geteuid() != 0:
+                    if not _ICMPLIB_AVAILABLE:
+                        self.roundFailed.emit("missing_icmplib")
+                        return
+                    self._run_linux_elevated_round()
+                else:
+                    if not _ICMPLIB_AVAILABLE:
+                        self.roundFailed.emit("missing_icmplib")
+                        return
+                    asyncio.run(self._async_round())
+            else:
+                if not _ICMPLIB_AVAILABLE:
+                    self.roundFailed.emit("missing_icmplib")
+                    return
+                asyncio.run(self._async_round())
             if self.isInterruptionRequested():
                 return
             self.roundFinished.emit()
@@ -294,6 +433,125 @@ class PingWorker(QThread):
         except Exception as exc:  # pragma: no cover
             if not self.isInterruptionRequested():
                 self.roundFailed.emit(str(exc))
+        finally:
+            self._process = None
+            self._async_processes.clear()
+
+    async def _async_linux_command_round(self, ping_command: str) -> None:
+        concurrent = min(self.concurrent, max(1, len(self.hosts)))
+        semaphore = asyncio.Semaphore(concurrent)
+        env = os.environ.copy()
+        env.update({"LC_ALL": "C", "LANG": "C"})
+
+        async def ping_one(host: str) -> HostRoundResult:
+            if self.isInterruptionRequested():
+                raise asyncio.CancelledError()
+            async with semaphore:
+                try:
+                    process = await asyncio.create_subprocess_exec(
+                        ping_command,
+                        "-n",
+                        "-c",
+                        "1",
+                        "-W",
+                        str(max(1, math.ceil(self.timeout))),
+                        host,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.STDOUT,
+                        env=env,
+                    )
+                except OSError as exc:
+                    return HostRoundResult(host=host, error=str(exc))
+                self._async_processes.add(process)
+                try:
+                    output_bytes, _ = await asyncio.wait_for(
+                        process.communicate(), timeout=self.timeout + 5.0
+                    )
+                except (asyncio.TimeoutError, asyncio.CancelledError):
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+                    await process.wait()
+                    if self.isInterruptionRequested():
+                        raise asyncio.CancelledError()
+                    return HostRoundResult(host=host)
+                finally:
+                    self._async_processes.discard(process)
+                output = output_bytes.decode("utf-8", errors="replace")
+                return _linux_ping_result(host, process.returncode, output)
+
+        tasks = [asyncio.create_task(ping_one(host)) for host in self.hosts]
+        pending = set(tasks)
+        while pending:
+            if self.isInterruptionRequested():
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+                raise asyncio.CancelledError()
+            done, pending = await asyncio.wait(
+                pending, timeout=0.2, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in done:
+                try:
+                    result = task.result()
+                except asyncio.CancelledError:
+                    continue
+                except Exception as exc:
+                    result = HostRoundResult(host="", error=str(exc))
+                if result.host and not self.isInterruptionRequested():
+                    self.hostResult.emit(result)
+
+    def _run_linux_elevated_round(self) -> None:
+        pkexec = shutil.which("pkexec")
+        if not pkexec:
+            for candidate in ("/usr/bin/pkexec", "/bin/pkexec"):
+                if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                    pkexec = candidate
+                    break
+        if not pkexec:
+            raise RuntimeError("pkexec_not_found")
+
+        payload = {
+            "mode": "ping",
+            "hosts": self.hosts,
+            "timeout": self.timeout,
+            "concurrent": self.concurrent,
+        }
+        command = [pkexec, *_icmp_helper_command(payload)]
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        self._process = process
+        stdout, stderr = process.communicate()
+        self._process = None
+        if self.isInterruptionRequested():
+            return
+
+        fatal_error = ""
+        for line in stdout.splitlines():
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if "fatal" in message:
+                fatal_error = str(message["fatal"])
+                continue
+            result_data = message.get("result")
+            if isinstance(result_data, dict):
+                self.hostResult.emit(HostRoundResult(**result_data))
+
+        if process.returncode == 126:
+            raise RuntimeError("authorization_cancelled")
+        if fatal_error:
+            raise RuntimeError(fatal_error)
+        if process.returncode != 0:
+            raise RuntimeError((stderr or stdout).strip() or f"pkexec exited with {process.returncode}")
 
     async def _async_round(self) -> None:
         concurrent = min(self.concurrent, max(1, len(self.hosts)))
@@ -306,13 +564,22 @@ class PingWorker(QThread):
                 if self.isInterruptionRequested():
                     raise asyncio.CancelledError()
                 try:
-                    host_obj = await async_ping(
-                        host,
-                        count=1,
-                        interval=0.2,
-                        timeout=self.timeout,
-                        privileged=False,
-                    )
+                    try:
+                        host_obj = await async_ping(
+                            host,
+                            count=1,
+                            interval=0.2,
+                            timeout=self.timeout,
+                            privileged=False,
+                        )
+                    except SocketPermissionError:
+                        host_obj = await async_ping(
+                            host,
+                            count=1,
+                            interval=0.2,
+                            timeout=self.timeout,
+                            privileged=True,
+                        )
                     rtt = None
                     if host_obj.rtts:
                         rtt = float(host_obj.rtts[-1])
@@ -505,7 +772,8 @@ class BatchPingPage(QWidget):
         return hosts, None
 
     def _on_start(self) -> None:
-        if not _ICMPLIB_AVAILABLE:
+        linux_system_ping = sys.platform.startswith("linux") and shutil.which("ping")
+        if not _ICMPLIB_AVAILABLE and not linux_system_ping:
             QMessageBox.warning(self, "", self._tr("missing_icmplib"))
             return
 
@@ -591,7 +859,12 @@ class BatchPingPage(QWidget):
             self._worker = None
 
     def _on_round_failed(self, err_key: str) -> None:
-        if err_key in ("missing_icmplib", "permission_error"):
+        if err_key in (
+            "missing_icmplib",
+            "permission_error",
+            "pkexec_not_found",
+            "authorization_cancelled",
+        ):
             msg = self._tr(err_key)
         else:
             msg = self._tr("round_error").format(err=err_key)

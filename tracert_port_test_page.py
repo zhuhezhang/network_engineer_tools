@@ -10,6 +10,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -116,28 +117,41 @@ class FirewallRuleManager:
         else:
             self._run_privileged(command + ["-F", "rules"])
 
+    @staticmethod
+    def _find_linux_command(name: str) -> Optional[str]:
+        command = shutil.which(name)
+        if command:
+            return command
+        for directory in ("/usr/sbin", "/usr/bin", "/sbin", "/bin"):
+            candidate = os.path.join(directory, name)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+        return None
+
     def _run_linux(self, rule: dict[str, str], add: bool) -> None:
-        if shutil.which("ufw"):
-            command = ["ufw", "allow" if add else "delete", f"{rule['port']}/{rule['protocol']}", "comment", self._rule_name(rule)]
+        ufw = self._find_linux_command("ufw")
+        firewall_cmd = self._find_linux_command("firewall-cmd")
+        nft = self._find_linux_command("nft")
+        if ufw:
+            command = [ufw, "allow" if add else "delete", f"{rule['port']}/{rule['protocol']}", "comment", self._rule_name(rule)]
             self._run_privileged(command)
             return
-        if shutil.which("firewall-cmd"):
-            command = ["firewall-cmd", "--permanent", "--add-port" if add else "--remove-port", f"{rule['port']}/{rule['protocol']}"]
+        if firewall_cmd:
+            command = [firewall_cmd, "--permanent", "--add-port" if add else "--remove-port", f"{rule['port']}/{rule['protocol']}"]
             self._run_privileged(command)
-            self._run_privileged(["firewall-cmd", "--reload"])
+            self._run_privileged([firewall_cmd, "--reload"])
             return
-        if shutil.which("nft"):
+        if nft:
             table = f"{self._app_id.lower()}_{rule['id']}"
             if add:
-                commands = [
-                    ["nft", "add", "table", "inet", table],
-                    ["nft", "add", "chain", "inet", table, "input", "{", "type", "filter", "hook", "input", "priority", "0", ";", "policy", "accept", ";", "}"],
-                    ["nft", "add", "rule", "inet", table, "input", rule["protocol"], "dport", rule["port"], "accept"],
-                ]
-                for command in commands:
-                    self._run_privileged(command)
+                nft_script = (
+                    f"add table inet {table}\n"
+                    f"add chain inet {table} input {{ type filter hook input priority 0; policy accept; }}\n"
+                    f"add rule inet {table} input {rule['protocol']} dport {rule['port']} accept\n"
+                )
+                self._run_privileged([nft, "-f", "-"], nft_script)
             else:
-                self._run_privileged(["nft", "delete", "table", "inet", table])
+                self._run_privileged([nft, "delete", "table", "inet", table])
             return
         raise FirewallError("未找到 ufw、firewall-cmd 或 nft，无法管理 Linux 防火墙")
 
@@ -170,9 +184,15 @@ class FirewallRuleManager:
             ]
             run_input = None
         elif needs_root:
-            if not shutil.which("pkexec"):
+            pkexec = shutil.which("pkexec")
+            if not pkexec:
+                for candidate in ("/usr/bin/pkexec", "/bin/pkexec"):
+                    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                        pkexec = candidate
+                        break
+            if not pkexec:
                 raise FirewallError("需要 root 权限，且系统未安装 pkexec")
-            command = ["pkexec", *command]
+            command = [pkexec, *command]
         try:
             result = subprocess.run(
                 command,
@@ -295,7 +315,9 @@ PAGE_TRANSLATIONS = {
         "tracert_failed": "追踪失败：{err}",
         "tracert_resolve_fail": "域名解析失败",
         "missing_icmplib": "未安装 icmplib，请执行：pip install icmplib",
-        "permission_error": "无 ICMP 权限。macOS/Linux 请确认系统允许非特权 ICMP；Linux 可检查 net.ipv4.ping_group_range",
+        "permission_error": "无法创建 ICMP 套接字（已尝试非特权和特权模式）。请检查 root/CAP_NET_RAW 权限；Linux 还可检查 net.ipv4.ping_group_range",
+        "pkexec_not_found": "系统未安装 pkexec，无法请求 ICMP 管理员授权",
+        "authorization_cancelled": "已取消 ICMP 管理员授权",
         "tcp_connecting": "正在连接 {host}:{port} …",
         "tcp_connected": "TCP 已连接，耗时 {ms:.1f} ms",
         "tcp_sent": "已发送 {n} 字节",
@@ -360,7 +382,9 @@ PAGE_TRANSLATIONS = {
         "tracert_failed": "Traceroute failed: {err}",
         "tracert_resolve_fail": "Name resolution failed",
         "missing_icmplib": "icmplib is not installed. Run: pip install icmplib",
-        "permission_error": "No ICMP permission. On macOS/Linux ensure unprivileged ICMP is allowed; on Linux check net.ipv4.ping_group_range",
+        "permission_error": "Unable to create an ICMP socket after trying unprivileged and privileged modes. Check root/CAP_NET_RAW permissions; on Linux also check net.ipv4.ping_group_range",
+        "pkexec_not_found": "pkexec is not installed, so ICMP administrator authorization cannot be requested",
+        "authorization_cancelled": "ICMP administrator authorization was cancelled",
         "tcp_connecting": "Connecting to {host}:{port} …",
         "tcp_connected": "TCP connected in {ms:.1f} ms",
         "tcp_sent": "Sent {n} bytes",
@@ -440,8 +464,78 @@ def _format_hop_line(ttl: int, address: Optional[str], rtts: list) -> str:
     return f"{ttl:2d}  {addr:<15}  " + "  ".join(parts)
 
 
+def _icmp_helper_command(payload: dict) -> list[str]:
+    encoded = base64.urlsafe_b64encode(
+        json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    ).decode("ascii")
+    if getattr(sys, "frozen", False):
+        command = [sys.executable]
+    else:
+        command = [sys.executable, os.path.abspath(sys.argv[0])]
+    return [*command, "--icmp-helper", encoded]
+
+
+def run_privileged_tracert_helper(payload: dict) -> int:
+    """由 pkexec 启动的 ICMP 路由追踪子进程入口。"""
+    if not _ICMPLIB_AVAILABLE:
+        print(json.dumps({"fatal": "missing_icmplib"}), flush=True)
+        return 2
+
+    address = str(payload.get("address", "")).strip()
+    max_hops = max(1, int(payload.get("max_hops", 30)))
+    timeout_sec = max(0.1, float(payload.get("timeout", 2.0)))
+    probes = max(1, min(5, int(payload.get("probes", 3))))
+    socket_cls = ICMPv6Socket if is_ipv6_address(address) else ICMPv4Socket
+
+    try:
+        sock = socket_cls(None, privileged=True)
+        request_id = unique_identifier()
+        host_reached = False
+        ttl = 1
+        try:
+            while not host_reached and ttl <= max_hops:
+                reply = None
+                rtts = []
+                for sequence in range(probes):
+                    request = ICMPRequest(
+                        destination=address,
+                        id=request_id,
+                        sequence=sequence,
+                        ttl=ttl,
+                    )
+                    try:
+                        sock.send(request)
+                        reply = sock.receive(request, timeout_sec)
+                        rtt = (reply.time - request.time) * 1000.0
+                        rtts.append(rtt)
+                        reply.raise_for_status()
+                        host_reached = True
+                    except TimeExceeded:
+                        time.sleep(0.05)
+                    except ICMPLibError:
+                        rtts.append(None)
+                hop_addr = reply.source if reply is not None else None
+                print(
+                    json.dumps(
+                        {"line": _format_hop_line(ttl, hop_addr, rtts)},
+                        ensure_ascii=False,
+                    ),
+                    flush=True,
+                )
+                ttl += 1
+        finally:
+            sock.close()
+    except SocketPermissionError:
+        print(json.dumps({"fatal": "permission_error"}), flush=True)
+        return 3
+    except Exception as exc:
+        print(json.dumps({"fatal": str(exc)}), flush=True)
+        return 4
+    return 0
+
+
 class TracertWorker(QThread):
-    """基于 icmplib 的纯 Python ICMP 路由追踪（不依赖系统 tracert/traceroute）"""
+    """Linux 优先使用系统 traceroute，其他平台使用 icmplib。"""
 
     lineReceived = Signal(object)
     finishedOk = Signal()
@@ -461,6 +555,7 @@ class TracertWorker(QThread):
         self.timeout_sec = timeout_sec
         self.probes = max(1, min(5, int(probes)))
         self._sock = None
+        self._process = None
 
     def requestInterruption(self) -> None:
         super().requestInterruption()
@@ -470,29 +565,41 @@ class TracertWorker(QThread):
                 sock.close()
             except Exception:
                 pass
+        process = self._process
+        if process is not None:
+            try:
+                process.terminate()
+            except OSError:
+                pass
 
     def run(self) -> None:
-        if not _ICMPLIB_AVAILABLE:
-            self.failed.emit("missing_icmplib")
-            return
         try:
-            address = self.target
-            if is_hostname(address):
-                address = resolve(address)[0]
-            self.lineReceived.emit(
-                (
-                    "tracert_to",
-                    {
-                        "target": self.target,
-                        "ip": address,
-                        "hops": self.max_hops,
-                    },
-                )
-            )
-            self._trace(address)
+            if platform.startswith("linux"):
+                traceroute_command = shutil.which("traceroute")
+                address = self._resolve_linux_target()
+                self._emit_trace_header(address)
+                if traceroute_command:
+                    self._trace_linux_command(traceroute_command, address)
+                else:
+                    if not _ICMPLIB_AVAILABLE:
+                        self.failed.emit("missing_icmplib")
+                        return
+                    if hasattr(os, "geteuid") and os.geteuid() != 0:
+                        self._trace_linux_elevated(address)
+                    else:
+                        self._trace(address)
+            else:
+                if not _ICMPLIB_AVAILABLE:
+                    self.failed.emit("missing_icmplib")
+                    return
+                address = self.target
+                if is_hostname(address):
+                    address = resolve(address)[0]
+                self._emit_trace_header(address)
+                self._trace(address)
             if not self.isInterruptionRequested():
                 self.finishedOk.emit()
-        except NameLookupError:
+        except (NameLookupError, socket.gaierror):
             if not self.isInterruptionRequested():
                 self.failed.emit("resolve_fail")
         except SocketPermissionError:
@@ -503,11 +610,137 @@ class TracertWorker(QThread):
                 self.failed.emit(str(exc))
         finally:
             self._sock = None
+            self._process = None
+
+    def _resolve_linux_target(self) -> str:
+        infos = socket.getaddrinfo(self.target, None, type=socket.SOCK_DGRAM)
+        if not infos:
+            raise socket.gaierror(self.target)
+        return str(infos[0][4][0])
+
+    def _emit_trace_header(self, address: str) -> None:
+        self.lineReceived.emit(
+            (
+                "tracert_to",
+                {
+                    "target": self.target,
+                    "ip": address,
+                    "hops": self.max_hops,
+                },
+            )
+        )
+
+    def _trace_linux_command(self, traceroute_command: str, address: str) -> None:
+        env = os.environ.copy()
+        env.update({"LC_ALL": "C", "LANG": "C"})
+        command = [
+            traceroute_command,
+            "-n",
+            "-m",
+            str(self.max_hops),
+            "-q",
+            str(self.probes),
+            "-w",
+            str(self.timeout_sec),
+            address,
+        ]
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            bufsize=1,
+        )
+        self._process = process
+        output_lines = []
+        if process.stdout is not None:
+            for raw_line in process.stdout:
+                if self.isInterruptionRequested():
+                    process.terminate()
+                    break
+                line = raw_line.strip()
+                if not line:
+                    continue
+                output_lines.append(line)
+                if line.lower().startswith("traceroute to "):
+                    continue
+                self.lineReceived.emit(line)
+        returncode = process.wait()
+        self._process = None
+        if self.isInterruptionRequested():
+            return
+        if returncode != 0:
+            raise RuntimeError("\n".join(output_lines) or f"traceroute exited with {returncode}")
+
+    def _trace_linux_elevated(self, address: str) -> None:
+        pkexec = shutil.which("pkexec")
+        if not pkexec:
+            for candidate in ("/usr/bin/pkexec", "/bin/pkexec"):
+                if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                    pkexec = candidate
+                    break
+        if not pkexec:
+            raise RuntimeError("pkexec_not_found")
+
+        payload = {
+            "mode": "tracert",
+            "address": address,
+            "max_hops": self.max_hops,
+            "timeout": self.timeout_sec,
+            "probes": self.probes,
+        }
+        process = subprocess.Popen(
+            [pkexec, *_icmp_helper_command(payload)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        self._process = process
+        fatal_error = ""
+        unparsed_output = []
+        if process.stdout is not None:
+            for raw_line in process.stdout:
+                if self.isInterruptionRequested():
+                    process.terminate()
+                    break
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    message = json.loads(line)
+                except json.JSONDecodeError:
+                    unparsed_output.append(line)
+                    continue
+                if "fatal" in message:
+                    fatal_error = str(message["fatal"])
+                elif "line" in message:
+                    self.lineReceived.emit(str(message["line"]))
+        returncode = process.wait()
+        self._process = None
+        if self.isInterruptionRequested():
+            return
+        if returncode == 126:
+            raise RuntimeError("authorization_cancelled")
+        if fatal_error:
+            raise RuntimeError(fatal_error)
+        if returncode != 0:
+            raise RuntimeError(
+                "\n".join(unparsed_output) or f"pkexec exited with {returncode}"
+            )
 
     def _trace(self, address: str) -> None:
         socket_cls = ICMPv6Socket if is_ipv6_address(address) else ICMPv4Socket
-        # Unix 可用非特权 SOCK_DGRAM ICMP；Windows 上 icmplib 会强制特权模式
-        sock = socket_cls(None, privileged=False)
+        # 优先使用非特权 ICMP；系统不允许时回退到特权原始套接字
+        try:
+            sock = socket_cls(None, privileged=False)
+        except SocketPermissionError:
+            sock = socket_cls(None, privileged=True)
         self._sock = sock
         request_id = unique_identifier()
         host_reached = False
@@ -1163,12 +1396,19 @@ class TracertPortTestPage(QWidget):
         mapping = {
             "missing_icmplib": "missing_icmplib",
             "permission_error": "permission_error",
+            "pkexec_not_found": "pkexec_not_found",
+            "authorization_cancelled": "authorization_cancelled",
             "resolve_fail": "tracert_resolve_fail",
         }
         key = mapping.get(err)
         msg = self._tr(key) if key else self._tr("tracert_failed").format(err=err)
         self._append_log(self.tracert_log, msg)
-        if key in ("missing_icmplib", "permission_error"):
+        if key in (
+            "missing_icmplib",
+            "permission_error",
+            "pkexec_not_found",
+            "authorization_cancelled",
+        ):
             QMessageBox.warning(self, "", msg)
 
     def _on_tracert_thread_done(self) -> None:

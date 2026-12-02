@@ -775,10 +775,18 @@ class NetworkIpSetupPage(QWidget):
             ).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             return "", "", ""
-        parts = out.split(":", 2)
-        while len(parts) < 3:
-            parts.append("")
-        return parts[0].strip(), parts[1].strip(), parts[2].strip()
+
+        settings = {}
+        for line in out.splitlines():
+            key, separator, value = line.partition(":")
+            if separator:
+                settings[key.strip()] = value.strip()
+
+        return (
+            settings.get("ipv4.method", ""),
+            settings.get("ipv4.ignore-auto-dns", ""),
+            settings.get("ipv4.dns", ""),
+        )
 
     @staticmethod
     def _macos_address(name: str):
@@ -1424,36 +1432,48 @@ class NetworkIpSetupPage(QWidget):
 
 
     def _write_linux_config(self, config):
-        if not shutil.which("nmcli"):
+        nmcli_path = shutil.which("nmcli")
+        if not nmcli_path:
             raise OSError("nmcli is not installed; install NetworkManager first.")
         conn = config.get("connection")
         if not conn:
             raise OSError(self._tr("err_no_connection").format(name=config["name"]))
 
-        args = ["nmcli", "connection", "modify", conn]
+        modify_args = ["connection", "modify", conn]
         if config["ip_mode"] == "dhcp":
-            args.extend(["ipv4.method", "auto", "ipv4.addresses", "", "ipv4.gateway", ""])
+            modify_args.extend(["ipv4.method", "auto", "ipv4.addresses", "", "ipv4.gateway", ""])
         else:
             prefix = IPv4Network("0.0.0.0/" + config["mask"]).prefixlen
             address = f"{config['ip']}/{prefix}"
-            args.extend(["ipv4.method", "manual", "ipv4.addresses", address,
-                         "ipv4.gateway", config["gateway"]])
+            modify_args.extend(["ipv4.method", "manual", "ipv4.addresses", address,
+                                "ipv4.gateway", config["gateway"]])
         if config["dns_mode"] == "dhcp":
-            args.extend(["ipv4.ignore-auto-dns", "no", "ipv4.dns", ""])
+            modify_args.extend(["ipv4.ignore-auto-dns", "no", "ipv4.dns", ""])
         else:
-            args.extend(["ipv4.ignore-auto-dns", "yes", "ipv4.dns", ",".join(config["dns_servers"])])
+            modify_args.extend([
+                "ipv4.ignore-auto-dns", "yes",
+                "ipv4.dns", ",".join(config["dns_servers"]),
+            ])
 
-        if os.geteuid() != 0:
-            if not shutil.which("pkexec"):
-                raise PermissionError(self._tr("err_root_required"))
-            args = ["pkexec"] + args
-        proc = self._run_command(args)
-        if proc.returncode == 0:
-            up_args = ["nmcli", "connection", "up", conn]
-            if os.geteuid() != 0:
-                up_args = ["pkexec"] + up_args
-            proc = self._run_command(up_args)
-        return proc
+        if os.geteuid() == 0:
+            proc = self._run_command([nmcli_path] + modify_args)
+            if proc.returncode == 0:
+                proc = self._run_command([nmcli_path, "connection", "up", conn])
+            return proc
+
+        pkexec_path = shutil.which("pkexec")
+        if not pkexec_path:
+            raise PermissionError(self._tr("err_root_required"))
+
+        script = (
+            'nmcli_path=$1; connection=$2; shift 2; '
+            '"$nmcli_path" "$@" && '
+            '"$nmcli_path" connection up "$connection"'
+        )
+        return self._run_command([
+            pkexec_path, "/bin/sh", "-c", script, "network-engineer-tools",
+            nmcli_path, conn, *modify_args,
+        ])
 
     def _write_macos_config(self, config):
         service = config.get("service")
