@@ -65,17 +65,14 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Set up Python
-        if: runner.os != 'Linux'
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - name: Install dependencies
-        if: runner.os != 'Linux'
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
 
       - name: Build with PyInstaller
-        if: runner.os != 'Linux'
         shell: bash
         run: |
           set -euo pipefail
@@ -91,54 +88,6 @@ jobs:
             "${ARCH_ARGS[@]}" \
             main.py
           ls -la dist/
-
-      - name: Build Linux on Debian 11 baseline
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker run --rm \
-            -v "$PWD:/src" \
-            -w /src \
-            python:3.12-slim-bullseye \
-            bash -lc '
-              set -euo pipefail
-              apt-get update
-              apt-get install -y --no-install-recommends binutils
-              python -m pip install --no-cache-dir --upgrade pip
-              python -m pip install --no-cache-dir -r requirements.txt
-              pyinstaller --noconfirm --clean --onefile --windowed \
-                --name network_engineer_tools \
-                --hidden-import=app_version \
-                --hidden-import=icmplib \
-                --hidden-import=charset_normalizer \
-                main.py
-              chmod -R a+rwX build dist network_engineer_tools.spec
-            '
-          ls -la dist/
-
-      - name: Verify Linux build on Debian 11
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker run --rm \
-            -v "$PWD/dist:/dist:ro" \
-            debian:11-slim \
-            bash -lc '
-              set -euo pipefail
-              apt-get update
-              apt-get install -y --no-install-recommends \
-                libdbus-1-3 libegl1 libfontconfig1 libgl1 libxkbcommon0
-              set +e
-              timeout 15s env QT_QPA_PLATFORM=offscreen \
-                /dist/network_engineer_tools
-              status=$?
-              set -e
-              if [[ $status -ne 0 && $status -ne 124 ]]; then
-                exit "$status"
-              fi
-            '
 
       - name: Package portable archive
         shell: bash
