@@ -1,3 +1,3 @@
 """Single source of truth for the application version string."""
 
-APP_VERSION = "v0.0.2"
+APP_VERSION = "v0.0.3"
